@@ -235,6 +235,7 @@ publish_github_release() {
   if [ "$DRY_RUN" = true ]; then
     echo_dry "Would create/update GitHub release $tag on $REPO"
     echo_dry "Would upload Linux asset: $tarball"
+    echo_dry "Would generate and upload checksums.sha256 for $tarball"
     return
   fi
 
@@ -245,16 +246,25 @@ publish_github_release() {
     echo "PTUI $tag" >"$notes_file"
   fi
 
+  # Checksums file so the ptui upgrade direct-download path can verify what it
+  # fetched. Entries use the plain asset basename (no directory), which is what
+  # the released asset is named and what the upgrade client looks up. The macOS
+  # binary is built and uploaded separately (release-mac.sh), which appends its
+  # own line to this same file.
+  local checksums="target/cargo-aur/checksums.sha256"
+  echo_info "Generating $checksums for the Linux asset..."
+  (cd "$(dirname "$tarball")" && sha256sum "$(basename "$tarball")") >"$checksums"
+
   if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-    echo_info "GitHub release $tag already exists; uploading Linux binary (clobber)..."
-    gh release upload "$tag" "$tarball" --repo "$REPO" --clobber
+    echo_info "GitHub release $tag already exists; uploading Linux binary + checksums (clobber)..."
+    gh release upload "$tag" "$tarball" "$checksums" --repo "$REPO" --clobber
   else
-    echo_info "Creating GitHub release $tag and uploading Linux binary..."
-    gh release create "$tag" "$tarball" --repo "$REPO" --title "PTUI $tag" --notes-file "$notes_file"
+    echo_info "Creating GitHub release $tag and uploading Linux binary + checksums..."
+    gh release create "$tag" "$tarball" "$checksums" --repo "$REPO" --title "PTUI $tag" --notes-file "$notes_file"
   fi
 
   rm -f "$notes_file"
-  echo_info "GitHub release $tag published with the Linux binary."
+  echo_info "GitHub release $tag published with the Linux binary and checksums.sha256."
 }
 
 # Function to update the AUR repo (copy PKGBUILD, regenerate .SRCINFO, push)
@@ -381,7 +391,7 @@ main() {
     echo_dry "- Version bumped from $(grep '^version = ' Cargo.toml.backup | sed 's/version = "\([^"]*\)"/\1/') to $new_version"
     echo_dry "- Project built and tested successfully"
     echo_dry "- Committed, tagged v$new_version, pushed branch + tag"
-    echo_dry "- GitHub release v$new_version created with the Linux binary"
+    echo_dry "- GitHub release v$new_version created with the Linux binary and checksums.sha256"
     echo_dry "- AUR package updated and pushed"
     echo_dry "- Homebrew tap PR opened, built and tested by its CI, and merged"
     echo_dry ""

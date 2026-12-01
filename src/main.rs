@@ -10,6 +10,8 @@ mod state;
 mod transfer;
 mod transitions;
 mod ui;
+mod update_check;
+mod upgrade;
 
 #[cfg(test)]
 mod test_utils;
@@ -28,10 +30,29 @@ use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Parse command line arguments
-    let _matches = Command::new("ptui")
+    let matches = Command::new("ptui")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Picture TUI - Terminal-based image viewer")
+        .subcommand(upgrade::build_command())
         .get_matches();
+
+    // Subcommands run and exit before the TUI starts.
+    if let Some(("upgrade", sub)) = matches.subcommand() {
+        let args = upgrade::from_arg_matches(sub);
+        if let Err(e) = upgrade::run(args) {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // Passive "new version available" check: refresh the 24h cache in the
+    // background while the TUI runs, then print one line to stderr on exit.
+    let notice_thread = update_check::notice_enabled().then(|| {
+        std::thread::spawn(|| {
+            update_check::refresh_cache_quietly();
+        })
+    });
 
     // Create app
     let mut app = ChafaTui::new()?;
@@ -123,5 +144,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+
+    // Print the passive update notice (once a day) after leaving the TUI.
+    if let Some(handle) = notice_thread {
+        let _ = handle.join();
+        if let Some(line) = update_check::take_notice() {
+            eprintln!("{line}");
+        }
+    }
+
     Ok(())
 }
