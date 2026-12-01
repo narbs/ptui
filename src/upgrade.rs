@@ -9,14 +9,19 @@
 //!
 //! The HTTP layer is blocking (ureq), so this fits ptui's synchronous main
 //! loop without pulling in an async runtime.
+//!
+//! User-facing strings go through the fluent `Localization` the caller builds
+//! from the configured locale, so every message is translated.
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use fluent::fluent_args;
 use sha2::{Digest, Sha256};
 
+use crate::localization::Localization;
 use crate::update_check::{self, REPO, Version, current_version, is_newer};
 
 const BREW_FORMULA: &str = "narbs/tap/narbs-ptui";
@@ -30,11 +35,12 @@ pub enum Method {
 }
 
 impl Method {
-    fn label(self) -> &'static str {
+    /// Localized label for this install method.
+    fn label(self, loc: &Localization) -> String {
         match self {
-            Method::Brew => "Homebrew",
-            Method::Cargo => "cargo",
-            Method::Script => "direct download",
+            Method::Brew => loc.get("upgrade_method_brew"),
+            Method::Cargo => loc.get("upgrade_method_cargo"),
+            Method::Script => loc.get("upgrade_method_script"),
         }
     }
 }
@@ -135,20 +141,25 @@ pub fn from_arg_matches(m: &clap::ArgMatches) -> UpgradeArgs {
 }
 
 /// Entry point for the `upgrade` subcommand.
-pub fn run(args: UpgradeArgs) -> Result<(), String> {
+pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
     let current = current_version();
 
-    let exe = std::env::current_exe().map_err(|e| format!("cannot locate the running ptui binary: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| {
+        loc.get_with_args(
+            "upgrade_err_locate",
+            Some(&fluent_args!["error" => e.to_string()]),
+        )
+    })?;
     let exe = exe.canonicalize().unwrap_or(exe);
     let detected = detect_method(&exe, &cargo_bin_dir());
     let method = args.method.unwrap_or(detected);
 
     if let Some(to) = &args.to {
         if Version::parse(to).is_none() {
-            return Err(format!("not a valid version: {to}"));
+            return Err(loc.get_with_args("upgrade_invalid_to", Some(&fluent_args!["to" => to.as_str()])));
         }
         if method == Method::Brew {
-            return Err("--to is not supported with Homebrew; brew always installs the latest".into());
+            return Err(loc.get("upgrade_brew_no_to"));
         }
     }
 
@@ -156,31 +167,53 @@ pub fn run(args: UpgradeArgs) -> Result<(), String> {
     let latest = if args.to.is_some() && !args.check {
         update_check::fetch_latest(Duration::from_secs(args.timeout)).ok()
     } else {
-        Some(update_check::fetch_latest(Duration::from_secs(args.timeout))?)
+        Some(
+            update_check::fetch_latest(Duration::from_secs(args.timeout)).map_err(|e| {
+                loc.get_with_args("upgrade_err_fetch", Some(&fluent_args!["error" => e]))
+            })?,
+        )
     };
     let target = args
         .to
         .clone()
         .or_else(|| latest.clone())
-        .ok_or("could not determine a target version")?;
+        .ok_or_else(|| loc.get("upgrade_err_no_target"))?;
     let update_available = latest.as_deref().is_some_and(|l| is_newer(l, current));
     let differs = target != current;
 
     if args.check {
         if update_available {
-            println!("A new version of ptui is available: {target} (you have {current})");
+            println!(
+                "{}",
+                loc.get_with_args(
+                    "upgrade_available",
+                    Some(&fluent_args!["target" => target.as_str(), "current" => current]),
+                )
+            );
             std::process::exit(1);
         } else {
-            println!("ptui {current} is up to date");
+            println!(
+                "{}",
+                loc.get_with_args("upgrade_up_to_date", Some(&fluent_args!["current" => current]))
+            );
         }
         return Ok(());
     }
 
     let wanted = (args.to.is_some() && differs) || is_newer(&target, current);
     if !wanted && !args.force {
-        println!("ptui {current} is already up to date");
+        println!(
+            "{}",
+            loc.get_with_args(
+                "upgrade_already_up_to_date",
+                Some(&fluent_args!["current" => current]),
+            )
+        );
         if is_newer(current, &target) {
-            println!("(you are ahead of the latest release {target})");
+            println!(
+                "{}",
+                loc.get_with_args("upgrade_ahead", Some(&fluent_args!["target" => target.as_str()]))
+            );
         }
         return Ok(());
     }
@@ -189,64 +222,95 @@ pub fn run(args: UpgradeArgs) -> Result<(), String> {
     let action = match method {
         Method::Brew => format!("brew upgrade {BREW_FORMULA}"),
         Method::Cargo => cargo_args(args.to.as_deref()).join(" "),
-        Method::Script => format!(
-            "download {} and replace {}",
-            asset_name(&target),
-            exe.display()
+        Method::Script => loc.get_with_args(
+            "upgrade_plan_download",
+            Some(&fluent_args![
+                "asset" => asset_name(&target),
+                "path" => exe.display().to_string()
+            ]),
         ),
     };
     let confirm_prompt = if is_newer(current, &target) {
-        "Downgrade ptui?"
+        loc.get("upgrade_confirm_downgrade")
     } else if differs {
-        "Upgrade ptui?"
+        loc.get("upgrade_confirm_upgrade")
     } else {
-        "Reinstall ptui?"
+        loc.get("upgrade_confirm_reinstall")
     };
 
-    println!("ptui {current} -> {target}");
-    println!("Installed via {} ({})", detected.label(), exe.display());
+    println!(
+        "{}",
+        loc.get_with_args(
+            "upgrade_from_to",
+            Some(&fluent_args!["current" => current, "target" => target.as_str()]),
+        )
+    );
+    println!(
+        "{}",
+        loc.get_with_args(
+            "upgrade_installed_via",
+            Some(&fluent_args![
+                "method" => detected.label(loc),
+                "path" => exe.display().to_string()
+            ]),
+        )
+    );
     if method != detected {
         eprintln!(
-            "warning: detected install method is {}, but using {}",
-            detected.label(),
-            method.label()
+            "{}",
+            loc.get_with_args(
+                "upgrade_method_mismatch",
+                Some(&fluent_args![
+                    "detected" => detected.label(loc),
+                    "method" => method.label(loc)
+                ]),
+            )
         );
     }
-    println!("Will run: {action}");
+    println!(
+        "{}",
+        loc.get_with_args("upgrade_will_run", Some(&fluent_args!["action" => action.as_str()]))
+    );
 
     if !args.yes {
         if !std::io::stdin().is_terminal() {
-            return Err("not a terminal; re-run with --yes to proceed non-interactively".into());
+            return Err(loc.get("upgrade_need_yes"));
         }
-        if !confirm(confirm_prompt)? {
-            println!("Cancelled.");
+        if !confirm(&confirm_prompt, loc)? {
+            println!("{}", loc.get("upgrade_cancelled"));
             return Ok(());
         }
     }
 
     // -- Execute --
     match method {
-        Method::Brew => run_tool("brew", &["upgrade", BREW_FORMULA])?,
+        Method::Brew => run_tool("brew", &["upgrade", BREW_FORMULA], loc)?,
         Method::Cargo => {
             let a = cargo_args(args.to.as_deref());
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
-            run_tool("cargo", &a)?;
+            run_tool("cargo", &a, loc)?;
         }
-        Method::Script => script_upgrade(&exe, &target, args.timeout)?,
+        Method::Script => script_upgrade(&exe, &target, args.timeout, loc)?,
     }
 
-    println!("Installed ptui {target}");
+    println!(
+        "{}",
+        loc.get_with_args("upgrade_installed", Some(&fluent_args!["target" => target.as_str()]))
+    );
     Ok(())
 }
 
 /// Simple y/N prompt on stdin.
-fn confirm(prompt: &str) -> Result<bool, String> {
+fn confirm(prompt: &str, loc: &Localization) -> Result<bool, String> {
     print!("{prompt} [Y/n] ");
     std::io::stdout().flush().ok();
     let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("reading confirmation: {e}"))?;
+    std::io::stdin().read_line(&mut line).map_err(|e| {
+        loc.get_with_args(
+            "upgrade_err_read_confirm",
+            Some(&fluent_args!["error" => e.to_string()]),
+        )
+    })?;
     let a = line.trim().to_lowercase();
     Ok(a.is_empty() || a == "y" || a == "yes")
 }
@@ -295,16 +359,28 @@ fn cargo_args(to: Option<&str>) -> Vec<String> {
 }
 
 /// Run an external tool, streaming its output.
-fn run_tool(program: &str, args: &[&str]) -> Result<(), String> {
+fn run_tool(program: &str, args: &[&str], loc: &Localization) -> Result<(), String> {
     let status = Command::new(program).args(args).status().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            format!("{program} is not installed or not on PATH")
+            loc.get_with_args(
+                "upgrade_err_tool_not_found",
+                Some(&fluent_args!["program" => program]),
+            )
         } else {
-            format!("failed to run {program}: {e}")
+            loc.get_with_args(
+                "upgrade_err_tool_run",
+                Some(&fluent_args!["program" => program, "error" => e.to_string()]),
+            )
         }
     })?;
     if !status.success() {
-        return Err(format!("{program} {} failed ({status})", args.join(" ")));
+        return Err(loc.get_with_args(
+            "upgrade_err_tool_failed",
+            Some(&fluent_args![
+                "command" => format!("{program} {}", args.join(" ")),
+                "status" => status.to_string()
+            ]),
+        ));
     }
     Ok(())
 }
@@ -337,60 +413,80 @@ pub fn find_checksum<'a>(checksums: &'a str, asset: &str) -> Option<&'a str> {
     })
 }
 
-fn script_upgrade(exe: &Path, version: &str, timeout: u64) -> Result<(), String> {
+fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -> Result<(), String> {
     let dir = exe
         .parent()
-        .ok_or("the running binary has no parent directory")?;
-    ensure_writable(dir, exe)?;
+        .ok_or_else(|| loc.get("upgrade_err_no_parent"))?;
+    ensure_writable(dir, exe, loc)?;
 
     let asset = asset_name(version);
     let base = format!("https://github.com/{REPO}/releases/download/v{version}");
     let timeout = Duration::from_secs(timeout.max(120));
 
-    eprintln!("Downloading {asset}...");
-    let checksums = http_get_string(&format!("{base}/checksums.sha256"), timeout)
-        .map_err(|e| format!("downloading checksums.sha256: {e}"))?;
+    eprintln!(
+        "{}",
+        loc.get_with_args("upgrade_downloading", Some(&fluent_args!["asset" => asset.as_str()]))
+    );
+    let checksums = http_get_string(&format!("{base}/checksums.sha256"), timeout).map_err(|e| {
+        loc.get_with_args("upgrade_err_download_checksums", Some(&fluent_args!["error" => e]))
+    })?;
     let archive = http_get_bytes(&format!("{base}/{asset}"), timeout).map_err(|e| {
-        format!(
-            "downloading {asset}: {e} (there may be no release asset for this platform in v{version})"
+        loc.get_with_args(
+            "upgrade_err_download_asset",
+            Some(&fluent_args!["asset" => asset.as_str(), "error" => e, "version" => version]),
         )
     })?;
 
-    let expected = find_checksum(&checksums, &asset)
-        .ok_or_else(|| format!("{asset} is not listed in checksums.sha256"))?;
+    let expected = find_checksum(&checksums, &asset).ok_or_else(|| {
+        loc.get_with_args("upgrade_err_checksum_missing", Some(&fluent_args!["asset" => asset.as_str()]))
+    })?;
     let actual = format!("{:x}", Sha256::digest(&archive));
     if !expected.eq_ignore_ascii_case(&actual) {
-        return Err(format!(
-            "checksum mismatch for {asset}: expected {expected}, got {actual}"
+        return Err(loc.get_with_args(
+            "upgrade_err_checksum_mismatch",
+            Some(&fluent_args![
+                "asset" => asset.as_str(),
+                "expected" => expected,
+                "actual" => actual.as_str()
+            ]),
         ));
     }
 
-    let tmp = tempfile::tempdir().map_err(|e| format!("creating temp dir: {e}"))?;
+    let tmp = tempfile::tempdir()
+        .map_err(|e| loc.get_with_args("upgrade_err_temp_dir", Some(&fluent_args!["error" => e.to_string()])))?;
     let archive_path = tmp.path().join(&asset);
-    std::fs::write(&archive_path, &archive).map_err(|e| format!("writing archive: {e}"))?;
-    extract(&archive_path, tmp.path())?;
+    std::fs::write(&archive_path, &archive).map_err(|e| {
+        loc.get_with_args("upgrade_err_write_archive", Some(&fluent_args!["error" => e.to_string()]))
+    })?;
+    extract(&archive_path, tmp.path(), loc)?;
     let new_bin = tmp.path().join(binary_name());
     if !new_bin.is_file() {
-        return Err(format!("{asset} does not contain a {} binary", binary_name()));
+        return Err(loc.get_with_args(
+            "upgrade_err_archive_no_binary",
+            Some(&fluent_args!["asset" => asset.as_str(), "binary" => binary_name()]),
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&new_bin, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("setting permissions: {e}"))?;
+        std::fs::set_permissions(&new_bin, std::fs::Permissions::from_mode(0o755)).map_err(|e| {
+            loc.get_with_args("upgrade_err_permissions", Some(&fluent_args!["error" => e.to_string()]))
+        })?;
     }
 
-    replace_binary(exe, &new_bin)?;
+    replace_binary(exe, &new_bin, loc)?;
     Ok(())
 }
 
 /// Replace the running binary. Move the old one aside first (an executable can
 /// be renamed while running on both Unix and Windows), then move the new one
 /// into place; restore the old one if that fails.
-fn replace_binary(exe: &Path, new_bin: &Path) -> Result<(), String> {
+fn replace_binary(exe: &Path, new_bin: &Path, loc: &Localization) -> Result<(), String> {
     let aside = exe.with_extension("old");
     let _ = std::fs::remove_file(&aside);
-    std::fs::rename(exe, &aside).map_err(|e| format!("moving the old binary aside: {e}"))?;
+    std::fs::rename(exe, &aside).map_err(|e| {
+        loc.get_with_args("upgrade_err_move_aside", Some(&fluent_args!["error" => e.to_string()]))
+    })?;
     match std::fs::rename(new_bin, exe).or_else(|_| std::fs::copy(new_bin, exe).map(|_| ())) {
         Ok(()) => {
             let _ = std::fs::remove_file(&aside);
@@ -398,40 +494,47 @@ fn replace_binary(exe: &Path, new_bin: &Path) -> Result<(), String> {
         }
         Err(e) => {
             let _ = std::fs::rename(&aside, exe);
-            Err(format!("installing the new binary: {e}"))
+            Err(loc.get_with_args("upgrade_err_install_new", Some(&fluent_args!["error" => e.to_string()])))
         }
     }
 }
 
 /// Extract with the system tar. GNU tar handles Linux .tar.gz; bsdtar (macOS)
 /// also reads it.
-fn extract(archive: &Path, into: &Path) -> Result<(), String> {
+fn extract(archive: &Path, into: &Path, loc: &Localization) -> Result<(), String> {
     let status = Command::new("tar")
         .arg("-xf")
         .arg(archive)
         .arg("-C")
         .arg(into)
         .status()
-        .map_err(|e| format!("running tar to extract the archive: {e}"))?;
+        .map_err(|e| {
+            loc.get_with_args("upgrade_err_extract_run", Some(&fluent_args!["error" => e.to_string()]))
+        })?;
     if !status.success() {
-        return Err(format!("extracting {} failed ({status})", archive.display()));
+        return Err(loc.get_with_args(
+            "upgrade_err_extract_failed",
+            Some(&fluent_args!["archive" => archive.display().to_string(), "status" => status.to_string()]),
+        ));
     }
     Ok(())
 }
 
 /// Fail early, with a useful hint, if we cannot replace the binary.
-fn ensure_writable(dir: &Path, exe: &Path) -> Result<(), String> {
+fn ensure_writable(dir: &Path, exe: &Path, loc: &Localization) -> Result<(), String> {
     match tempfile::Builder::new()
         .prefix(".ptui-upgrade-")
         .tempfile_in(dir)
     {
         Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(format!(
-            "cannot write to {}: try re-running with sudo, e.g. sudo ptui upgrade (binary at {})",
-            dir.display(),
-            exe.display()
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(loc.get_with_args(
+            "upgrade_err_no_permission",
+            Some(&fluent_args!["dir" => dir.display().to_string(), "exe" => exe.display().to_string()]),
         )),
-        Err(e) => Err(format!("cannot write to {}: {e}", dir.display())),
+        Err(e) => Err(loc.get_with_args(
+            "upgrade_err_no_permission_other",
+            Some(&fluent_args!["dir" => dir.display().to_string(), "error" => e.to_string()]),
+        )),
     }
 }
 
@@ -550,5 +653,74 @@ mod tests {
         let a = from_arg_matches(&m);
         assert_eq!(a.method, Some(Method::Cargo));
         assert_eq!(a.to.as_deref(), Some("2.7.5"));
+    }
+
+    /// Every upgrade string must exist (not merely fall back to English) in
+    /// every shipped locale, with its placeholders substituted.
+    #[test]
+    fn upgrade_strings_translated_in_every_locale() {
+        const KEYS: &[&str] = &[
+            "upgrade_available",
+            "upgrade_up_to_date",
+            "upgrade_already_up_to_date",
+            "upgrade_ahead",
+            "upgrade_from_to",
+            "upgrade_installed_via",
+            "upgrade_will_run",
+            "upgrade_method_mismatch",
+            "upgrade_method_brew",
+            "upgrade_method_cargo",
+            "upgrade_method_script",
+            "upgrade_confirm_upgrade",
+            "upgrade_confirm_downgrade",
+            "upgrade_confirm_reinstall",
+            "upgrade_plan_download",
+            "upgrade_downloading",
+            "upgrade_cancelled",
+            "upgrade_installed",
+            "upgrade_invalid_to",
+            "upgrade_brew_no_to",
+            "upgrade_need_yes",
+            "upgrade_err_no_target",
+            "upgrade_err_locate",
+            "upgrade_err_fetch",
+            "upgrade_err_tool_not_found",
+            "upgrade_err_tool_run",
+            "upgrade_err_tool_failed",
+            "upgrade_err_no_parent",
+            "upgrade_err_download_checksums",
+            "upgrade_err_download_asset",
+            "upgrade_err_checksum_missing",
+            "upgrade_err_checksum_mismatch",
+            "upgrade_err_temp_dir",
+            "upgrade_err_write_archive",
+            "upgrade_err_archive_no_binary",
+            "upgrade_err_permissions",
+            "upgrade_err_move_aside",
+            "upgrade_err_install_new",
+            "upgrade_err_extract_run",
+            "upgrade_err_extract_failed",
+            "upgrade_err_no_permission",
+            "upgrade_err_no_permission_other",
+            "upgrade_err_read_confirm",
+            "upgrade_notice",
+        ];
+        // Fill every placeholder any key uses so none leak into the output.
+        let args = fluent_args![
+            "target" => "X", "current" => "X", "method" => "X", "path" => "X",
+            "action" => "X", "detected" => "X", "asset" => "X", "to" => "X",
+            "error" => "X", "program" => "X", "command" => "X", "status" => "X",
+            "version" => "X", "expected" => "X", "actual" => "X", "binary" => "X",
+            "dir" => "X", "exe" => "X", "archive" => "X", "latest" => "X"
+        ];
+        for locale in ["en", "de", "es", "fr", "ja", "zh"] {
+            let loc = Localization::new(locale).unwrap();
+            for key in KEYS {
+                let s = loc.get_with_args(key, Some(&args));
+                assert_ne!(s, *key, "{locale}: missing {key}");
+                assert!(!s.is_empty(), "{locale}: empty {key}");
+                assert!(!s.contains("{$"), "{locale}: unfilled placeholder in {key}: {s}");
+            }
+        }
     }
 }

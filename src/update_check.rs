@@ -192,8 +192,9 @@ pub fn refresh_cache_quietly() {
 }
 
 /// The line to show if a newer version is cached and the user has not been
-/// told in the last 24h. Records that the notice was shown.
-pub fn take_notice() -> Option<String> {
+/// told in the last 24h. Records that the notice was shown. The message is
+/// localized through the supplied bundle.
+pub fn take_notice(loc: &crate::localization::Localization) -> Option<String> {
     let mut cache = load_cache()?;
     let now = now_secs();
     if !cache.is_fresh(now) || !is_newer(&cache.latest, current_version()) {
@@ -207,11 +208,11 @@ pub fn take_notice() -> Option<String> {
     }
     cache.notified_at = Some(now);
     save_cache(&cache);
-    Some(format!(
-        r"A new version of ptui is available: {} (you have {}). Run `ptui upgrade` to update.",
-        cache.latest,
-        current_version()
-    ))
+    let args = fluent::fluent_args![
+        "latest" => cache.latest.as_str(),
+        "current" => current_version()
+    ];
+    Some(loc.get_with_args("upgrade_notice", Some(&args)))
 }
 
 #[cfg(test)]

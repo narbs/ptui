@@ -19,6 +19,7 @@ mod test_utils;
 use app::ChafaTui;
 use clap::Command;
 use config::PTuiConfig;
+use localization::Localization;
 use crossterm::{
     event::{self, Event},
     execute,
@@ -27,6 +28,18 @@ use crossterm::{
 use ratatui::{Terminal, backend::CrosstermBackend};
 use std::io::stdout;
 use std::time::{Duration, Instant};
+
+/// Build a Localization for messages shown outside the TUI (the upgrade
+/// command and the passive update notice). Resolves the locale from config,
+/// falling back to the default bundle if either step fails.
+fn resolve_localization() -> Localization {
+    let locale = PTuiConfig::load()
+        .map(|loaded| loaded.config.get_locale())
+        .unwrap_or_else(|_| "en".to_string());
+    Localization::new(&locale).unwrap_or_else(|_| {
+        Localization::new("en").expect("the embedded en locale must load")
+    })
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Parse command line arguments
@@ -39,7 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Subcommands run and exit before the TUI starts.
     if let Some(("upgrade", sub)) = matches.subcommand() {
         let args = upgrade::from_arg_matches(sub);
-        if let Err(e) = upgrade::run(args) {
+        let loc = resolve_localization();
+        if let Err(e) = upgrade::run(args, &loc) {
             eprintln!("error: {e}");
             std::process::exit(1);
         }
@@ -148,7 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Print the passive update notice (once a day) after leaving the TUI.
     if let Some(handle) = notice_thread {
         let _ = handle.join();
-        if let Some(line) = update_check::take_notice() {
+        if let Some(line) = update_check::take_notice(&resolve_localization()) {
             eprintln!("{line}");
         }
     }
