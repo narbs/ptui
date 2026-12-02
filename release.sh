@@ -301,8 +301,36 @@ update_aur_repo() {
     return
   fi
 
+  # The GitHub release asset ptui-<ver>-x86_64.tar.gz is built and published by
+  # the Actions workflow, NOT by cargo aur. cargo aur's local tarball and the
+  # CI tarball are different bytes, so the PKGBUILD's sha256sums (which cargo aur
+  # computes from its LOCAL tarball) would not match the asset the source= URL
+  # actually serves -> makepkg integrity failure for AUR users. Wait for the CI
+  # asset, then set sha256sums from it so AUR consumes exactly what is published.
+  local tag="v$version" asset="ptui-$version-x86_64.tar.gz"
+  echo_info "Waiting for the CI-published $asset before updating AUR..."
+  local ci_sha="" tmp_asset
+  tmp_asset=$(mktemp -d)/$asset
+  local waited=0
+  while [ $waited -lt 900 ]; do
+    if gh release download "$tag" --repo "$REPO" -p "$asset" -O "$tmp_asset" --clobber >/dev/null 2>&1; then
+      ci_sha=$(sha256sum "$tmp_asset" | awk '{print $1}')
+      break
+    fi
+    sleep 20; waited=$((waited + 20))
+  done
+  if [ -z "$ci_sha" ]; then
+    echo_error "CI asset $asset did not appear on release $tag within 15 min."
+    echo_error "AUR not updated. Once CI finishes, re-run: ./release.sh does not re-enter;"
+    echo_error "fix sha by hand or re-run update_aur_repo with the published asset."
+    return 1
+  fi
+  echo_info "CI asset sha256: $ci_sha"
+
   echo_info "Updating AUR repository..."
   cp target/cargo-aur/PKGBUILD ../ptui-aur/PKGBUILD
+  # Replace cargo aur's local-tarball sha with the published CI asset's sha.
+  sed -i "s|^sha256sums=(.*)|sha256sums=(\"$ci_sha\")|" ../ptui-aur/PKGBUILD
 
   (
     cd ../ptui-aur

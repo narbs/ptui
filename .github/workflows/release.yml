@@ -96,7 +96,21 @@ jobs:
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           TARBALL="ptui-${VERSION}-${{ matrix.asset }}.tar.gz"
-          tar -czf "$TARBALL" -C "target/${{ matrix.target }}/release" ptui
+          BIN="target/${{ matrix.target }}/release/ptui"
+          # Stage the payload. The Linux tarball is what the AUR ptui-bin package
+          # unpacks, so it must carry the same files the PKGBUILD installs
+          # (binary + LICENSE + docs + example config). The macOS tarballs are
+          # binary-only (consumed by ptui upgrade / direct download).
+          STAGE="$(mktemp -d)"
+          cp "$BIN" "$STAGE/ptui"
+          if [ "${{ matrix.kind }}" = "linux" ]; then
+            cp LICENSE "$STAGE/LICENSE"
+            cp README.md NEWS.md CHANGELOG.md "$STAGE/"
+            mkdir -p "$STAGE/docs"
+            cp docs/example.config.ptui.json "$STAGE/docs/"
+          fi
+          tar -czf "$TARBALL" -C "$STAGE" .
+          rm -rf "$STAGE"
           shasum -a 256 "$TARBALL" > "$TARBALL.sha256"
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
 
