@@ -4,6 +4,16 @@ PTUI - Picture TUI - CHANGELOG
 Dec 2, 2026
 -----------
 
+PTUI 2.7.10 released. Fixes AUR installation, which broke in 2.7.8/2.7.9: the
+release binary published by CI and the tarball cargo aur built locally had the same
+name but different contents, so the AUR package's checksum no longer matched the
+downloaded file. The CI-built Linux release tarball now carries the same files as
+before (binary, license, docs and the example config) and the AUR package verifies
+against exactly that file. No user-facing behaviour changes.
+
+Dec 2, 2026
+-----------
+
 PTUI 2.7.9 released. Release builds now come from a GitHub Actions workflow that, on each
 version tag, builds ptui for Linux x86_64 and macOS (arm64 + x86_64) and publishes the
 binaries with one combined checksums.sha256 to the release — so `ptui upgrade` can verify
