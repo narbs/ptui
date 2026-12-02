@@ -47,8 +47,18 @@ The script:
    `files` in `[package.metadata.aur]` in `Cargo.toml`.
 4. Commits `Cargo.toml` and `Cargo.lock` as `Bump release to vX.Y.Z`, creates tag `vX.Y.Z`,
    and pushes both the branch and the tag.
-5. Creates the GitHub release and uploads the Linux tarball, with notes taken from the
-   CHANGELOG.md entry.
+5. Creates the GitHub release with notes taken from the CHANGELOG.md entry. It does NOT
+   upload the binaries itself: pushing the tag (step 4) triggers the GitHub Actions release
+   workflow (.github/workflows/release.yml), which builds ptui for Linux x86_64 and macOS
+   (arm64 + x86_64), writes one combined `checksums.sha256` covering every asset, and
+   uploads them to the release. This removes the old need for `nasm` + `cargo aur` on the
+   release host to produce the GitHub assets, and the separate macOS build run. The release
+   is created up front so the AUR `source=` URL and the Homebrew tarball resolve while CI
+   builds (the tag tarball exists the moment the tag is pushed; the binary assets follow a
+   few minutes later). To publish the Linux asset locally instead of via CI - e.g. if
+   Actions is disabled - run with `RELEASE_SKIP_CI_ASSETS=1`, which uploads the locally
+   built Linux tarball and a Linux-only checksums.sha256 (the macOS assets still need the
+   workflow or a manual `release-mac.sh` run).
 6. Copies the PKGBUILD into `../ptui-aur`, regenerates `.SRCINFO`, then commits and pushes
    the AUR repository. This comes after step 5 so the PKGBUILD's `source=` already resolves.
 7. Runs `update-ptui-homebrew.sh`, which opens a pull request to the Homebrew tap, waits for

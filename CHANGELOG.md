@@ -1,6 +1,19 @@
 PTUI - Picture TUI - CHANGELOG
 ==============================
 
+Dec 1, 2026
+-----------
+
+PTUI 2.7.7 released. ptui can now update itself: `ptui upgrade` (alias `self-update`) detects
+how it was installed from the running binary's path and upgrades the same way — Homebrew
+(`brew upgrade`), cargo (`cargo install`), or, for the AUR and manual installs, by downloading
+the release archive for this platform, verifying its SHA256 against the published
+checksums.sha256, and replacing the binary in place. Flags include --check (report whether a
+newer version exists), -y/--yes, --force, --to <version>, --brew/--cargo/--script to override
+the detected method, and --timeout. After an ordinary run ptui also prints a one-line "a new
+version is available" notice at most once a day, which CI and PTUI_NO_UPDATE_CHECK=1 turn off.
+All of the upgrade messages are translated into every supported language.
+
 Nov 13, 2026
 ------------
 

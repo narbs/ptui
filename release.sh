@@ -220,8 +220,15 @@ release_notes() {
   ' CHANGELOG.md
 }
 
-# Function to publish the GitHub release and upload the Linux binary.
-# Runs BEFORE the AUR push so the PKGBUILD source= URL resolves immediately.
+# Function to publish the GitHub release.
+# The GitHub release ASSETS (per-platform binaries + the single combined
+# checksums.sha256) are built and uploaded by the Actions workflow
+# (.github/workflows/release.yml), triggered by the tag push in commit_and_tag.
+# This function only creates the release and its notes, up front, so the AUR
+# PKGBUILD source= URL resolves immediately and the Homebrew tarball exists.
+# If the workflow is disabled (RELEASE_SKIP_CI_ASSETS=1), it falls back to
+# uploading the locally built Linux tarball + its checksums so a release is
+# never left without assets. It never clobbers the workflow's checksums.sha256.
 publish_github_release() {
   local version=$1
   local tag="v$version"
@@ -233,38 +240,43 @@ publish_github_release() {
   fi
 
   if [ "$DRY_RUN" = true ]; then
-    echo_dry "Would create/update GitHub release $tag on $REPO"
-    echo_dry "Would upload Linux asset: $tarball"
-    echo_dry "Would generate and upload checksums.sha256 for $tarball"
+    echo_dry "Would create GitHub release $tag on $REPO (notes from CHANGELOG)"
+    echo_dry "Would let the Actions workflow build + upload the platform assets and checksums.sha256"
+    echo_dry "(RELEASE_SKIP_CI_ASSETS=1 would instead upload the local Linux tarball + checksums)"
     return
   fi
 
-  # Build release notes (best effort from CHANGELOG.md, else a simple title)
+  # Build release notes (best effort from CHANGELOG.md, else a simple title).
   local notes_file
   notes_file=$(mktemp)
   if ! release_notes "$version" >"$notes_file" || [ ! -s "$notes_file" ]; then
     echo "PTUI $tag" >"$notes_file"
   fi
 
-  # Checksums file so the ptui upgrade direct-download path can verify what it
-  # fetched. Entries use the plain asset basename (no directory), which is what
-  # the released asset is named and what the upgrade client looks up. The macOS
-  # binary is built and uploaded separately (release-mac.sh), which appends its
-  # own line to this same file.
-  local checksums="target/cargo-aur/checksums.sha256"
-  echo_info "Generating $checksums for the Linux asset..."
-  (cd "$(dirname "$tarball")" && sha256sum "$(basename "$tarball")") >"$checksums"
-
+  # Create the release (empty of assets) if the tag push has not already made
+  # one. The workflow also creates-if-missing, so whichever runs first wins and
+  # the other no-ops; both use the same tag.
   if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-    echo_info "GitHub release $tag already exists; uploading Linux binary + checksums (clobber)..."
-    gh release upload "$tag" "$tarball" "$checksums" --repo "$REPO" --clobber
+    echo_info "GitHub release $tag already exists (likely created by the Actions workflow)."
   else
-    echo_info "Creating GitHub release $tag and uploading Linux binary + checksums..."
-    gh release create "$tag" "$tarball" "$checksums" --repo "$REPO" --title "PTUI $tag" --notes-file "$notes_file"
+    echo_info "Creating GitHub release $tag..."
+    gh release create "$tag" --repo "$REPO" --title "PTUI $tag" --notes-file "$notes_file"
   fi
-
   rm -f "$notes_file"
-  echo_info "GitHub release $tag published with the Linux binary and checksums.sha256."
+
+  if [ "${RELEASE_SKIP_CI_ASSETS:-0}" = "1" ]; then
+    # Fallback: no CI, so publish the local Linux asset + its checksums here.
+    local checksums="target/cargo-aur/checksums.sha256"
+    echo_info "RELEASE_SKIP_CI_ASSETS=1 — uploading the local Linux binary + checksums..."
+    (cd "$(dirname "$tarball")" && sha256sum "$(basename "$tarball")") >"$checksums"
+    gh release upload "$tag" "$tarball" "$checksums" --repo "$REPO" --clobber
+    echo_warn "Only the Linux asset was published (CI assets skipped). The macOS
+    binaries and a combined checksums.sha256 would normally come from the workflow."
+  else
+    echo_info "Release $tag created. The Actions workflow is building and uploading the"
+    echo_info "platform binaries + checksums.sha256 for the tag:"
+    echo_info "  https://github.com/$REPO/actions/workflows/release.yml"
+  fi
 }
 
 # Function to update the AUR repo (copy PKGBUILD, regenerate .SRCINFO, push)
