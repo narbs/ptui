@@ -115,11 +115,34 @@ fi
 
 echo_info "Uploading $TARBALL to GitHub release $TAG..."
 # --clobber so re-running after a rebuild replaces the asset instead of failing.
-if gh release upload "$TAG" "$TARBALL" --repo "$REPO" --clobber; then
-  echo_info "Uploaded $TARBALL to $TAG."
-  echo_info "https://github.com/$REPO/releases/tag/$TAG"
-else
+if ! gh release upload "$TAG" "$TARBALL" --repo "$REPO" --clobber; then
   echo_error "Upload failed. The tarball is still here; retry with:"
   echo_error "  gh release upload $TAG $TARBALL --repo $REPO --clobber"
   exit 1
 fi
+echo_info "Uploaded $TARBALL to $TAG."
+
+# Merge this macOS asset into the release-wide checksums.sha256 so
+# \`ptui upgrade --script\` can verify the mac download. release.sh publishes a
+# Linux-only checksums.sha256; this build is cut separately on a Mac, so we
+# must ADD our line rather than overwrite the file (a bare --clobber upload of
+# a mac-only checksums file would drop the Linux entry, and vice versa).
+# Download whatever is published, drop any stale line for this exact asset,
+# append the freshly computed one, and re-upload the union.
+CKSUM_DIR=$(mktemp -d)
+CKSUM="$CKSUM_DIR/checksums.sha256"
+gh release download "$TAG" --repo "$REPO" -p checksums.sha256 -O "$CKSUM" 2>/dev/null || : > "$CKSUM"
+MAC_LINE=$(cd "$(dirname "$TARBALL")" && sha256sum "$(basename "$TARBALL")")
+MAC_NAME=$(basename "$TARBALL")
+# Remove any prior entry for this asset name, keep the rest, add the new line, sort for stability.
+{ grep -v -F " $MAC_NAME" "$CKSUM" 2>/dev/null; echo "$MAC_LINE"; } | grep -v '^$' | sort -k2 > "$CKSUM.new"
+mv "$CKSUM.new" "$CKSUM"
+if gh release upload "$TAG" "$CKSUM" --repo "$REPO" --clobber; then
+  echo_info "Updated checksums.sha256 with $MAC_NAME:"
+  sed 's/^/  /' "$CKSUM"
+else
+  echo_warn "Could not update checksums.sha256 — add this line manually:"
+  echo_warn "  $MAC_LINE"
+fi
+rm -rf "$CKSUM_DIR"
+echo_info "https://github.com/$REPO/releases/tag/$TAG"
