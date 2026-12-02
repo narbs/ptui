@@ -1,6 +1,16 @@
 PTUI - Picture TUI - CHANGELOG
 ==============================
 
+Dec 2, 2026
+-----------
+
+PTUI 2.7.9 released. Release builds now come from a GitHub Actions workflow that, on each
+version tag, builds ptui for Linux x86_64 and macOS (arm64 + x86_64) and publishes the
+binaries with one combined checksums.sha256 to the release — so `ptui upgrade` can verify
+its download on every platform. The macOS Intel build is new. ptui also no longer needs the
+chafa C library at build time (it only ever shelled out to the chafa command), which makes
+it simpler to build from source. No user-facing behaviour changes from 2.7.7.
+
 Dec 1, 2026
 -----------
 
