@@ -10,6 +10,8 @@ pub mod state;
 pub mod transfer;
 pub mod transitions;
 pub mod ui;
+pub mod update_check;
+pub mod upgrade;
 
 #[cfg(test)]
 mod test_utils;
