@@ -59,21 +59,19 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      # System build dependencies:
-      #  - nasm: turbojpeg (fast-jpeg) builds libjpeg-turbo from source via cmake,
-      #    whose SIMD paths need the NASM assembler.
-      #  - chafa (libchafa-dev / chafa): ratatui-image links the chafa C library
-      #    via pkg-config at build time; without it the build fails in
-      #    ratatui-image's build.rs. pkg-config itself is needed to find it.
+      # nasm: turbojpeg (fast-jpeg) builds libjpeg-turbo from source via cmake,
+      # whose SIMD paths need the NASM assembler. (ptui uses ratatui-image without
+      # its default chafa-dyn feature, so no system chafa / pkg-config is needed:
+      # chafa rendering shells out to the chafa binary, not the linked C library.)
       - name: Install build dependencies (Linux)
         if: matrix.kind == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm pkg-config libchafa-dev
+          sudo apt-get install -y nasm
 
       - name: Install build dependencies (macOS)
         if: matrix.kind == 'macos'
-        run: brew install nasm pkg-config chafa
+        run: brew install nasm
 
       - name: Derive version from tag
         id: ver
