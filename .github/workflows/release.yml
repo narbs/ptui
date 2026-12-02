@@ -1,0 +1,148 @@
+name: Release
+
+# Build and publish release binaries when a version tag is pushed.
+#
+# On `git push origin vX.Y.Z`, this builds ptui (with the fast-jpeg feature)
+# for Linux x86_64 and macOS (arm64 + x86_64), packs each as the tarball name
+# the installer and `ptui upgrade --script` expect, computes one combined
+# checksums.sha256, and uploads everything to the GitHub release for the tag.
+#
+# Asset naming MUST match release-mac.sh / release.sh and src/upgrade.rs:
+#   Linux:  ptui-<version>-x86_64.tar.gz
+#   macOS:  ptui-<version>-mac-<arch>.tar.gz   (arch = arm64 | x86_64)
+#
+# The local release.sh still owns the AUR push and the Homebrew tap PR; this
+# workflow replaces only the build + GitHub-release-asset half (the part that
+# needed nasm on Linux and a separate Mac run).
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: x86_64
+            kind: linux
+          - name: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+            asset: mac-arm64
+            kind: macos
+          - name: macos-x86_64
+            os: macos-13
+            target: x86_64-apple-darwin
+            asset: mac-x86_64
+            kind: macos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # turbojpeg (fast-jpeg) builds libjpeg-turbo from source via cmake, which
+      # needs the NASM assembler for its SIMD paths on both Linux and macOS.
+      - name: Install NASM (Linux)
+        if: matrix.kind == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm
+
+      - name: Install NASM (macOS)
+        if: matrix.kind == 'macos'
+        run: brew install nasm
+
+      - name: Derive version from tag
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Cargo.toml matches the tag
+        shell: bash
+        run: |
+          CARGO_VERSION=$(grep '^version = ' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
+          if [ "$CARGO_VERSION" != "${{ steps.ver.outputs.version }}" ]; then
+            echo "::error::Cargo.toml version $CARGO_VERSION != tag ${{ steps.ver.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Build
+        run: cargo build --release --locked --features fast-jpeg --target ${{ matrix.target }}
+
+      - name: Package
+        id: pkg
+        shell: bash
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          TARBALL="ptui-${VERSION}-${{ matrix.asset }}.tar.gz"
+          tar -czf "$TARBALL" -C "target/${{ matrix.target }}/release" ptui
+          shasum -a 256 "$TARBALL" > "$TARBALL.sha256"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            ${{ steps.pkg.outputs.tarball }}
+            ${{ steps.pkg.outputs.tarball }}.sha256
+          retention-days: 1
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Assemble assets + combined checksums
+        id: assets
+        shell: bash
+        run: |
+          mkdir -p out
+          # Flatten per-arch artifact dirs into one folder.
+          find dist -name 'ptui-*.tar.gz' -exec cp {} out/ \;
+          cd out
+          # One checksums.sha256 listing every asset, basenames only — the exact
+          # shape ptui upgrade's find_checksum() parses (sum + space + name).
+          sha256sum ptui-*.tar.gz | sort -k2 > checksums.sha256
+          echo "Combined checksums.sha256:"
+          cat checksums.sha256
+
+      - name: Publish to the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The tag's release is created by the local release.sh (which also does
+          # the AUR + Homebrew steps). If a human hasn't cut it yet, create it so a
+          # bare tag push still produces downloadable, verifiable assets.
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "PTUI $GITHUB_REF_NAME" --generate-notes
+          fi
+          # --clobber is safe here: this job writes the one authoritative
+          # checksums.sha256 covering every platform built in this run, so there
+          # is no cross-builder race (the bug that bit the manual v2.7.7 release).
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            out/ptui-*.tar.gz out/checksums.sha256
