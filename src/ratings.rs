@@ -111,18 +111,44 @@ fn sidecar_partners(sidecar_name: &str) -> (String, String) {
 /// Used to hide sidecars from the browser without hiding orphans: a sidecar whose image is
 /// gone stays visible so it can be noticed and cleaned up, rather than lingering invisibly
 /// the way 26 of the 440 sidecars in a real library had.
-pub fn sidecar_has_partner(sidecar_name: &str, names: &HashSet<String>) -> bool {
+pub fn sidecar_has_partner(sidecar_name: &str, names: &HashSet<String>, stems: &StemIndex) -> bool {
     let (appended_partner, replaced_stem) = sidecar_partners(sidecar_name);
     if names.contains(&appended_partner) {
         return true;
     }
     // Replaced convention: any file sharing the stem, whatever its extension.
-    names.iter().any(|n| {
-        !is_sidecar_name(n)
-            && Path::new(n)
-                .file_stem()
-                .is_some_and(|s| s.to_string_lossy() == replaced_stem)
-    })
+    !stems.files_with_stem(&replaced_stem).is_empty()
+}
+
+/// The non-sidecar files of a folder, grouped by stem.
+///
+/// Matching a replaced-convention sidecar (`photo.xmp`) means finding every file whose stem
+/// is `photo`. Searching the whole listing for each sidecar made reading a folder quadratic:
+/// 5,000 images with Adobe-style sidecars took over two seconds to list, and every delete
+/// re-reads the folder. Built once per read, the lookup is constant time.
+#[derive(Debug, Default)]
+pub struct StemIndex {
+    by_stem: HashMap<String, Vec<String>>,
+}
+
+impl StemIndex {
+    pub fn new(names: &HashSet<String>) -> Self {
+        let mut by_stem: HashMap<String, Vec<String>> = HashMap::new();
+        for name in names.iter().filter(|n| !is_sidecar_name(n)) {
+            if let Some(stem) = Path::new(name).file_stem() {
+                by_stem
+                    .entry(stem.to_string_lossy().into_owned())
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
+        Self { by_stem }
+    }
+
+    /// Every non-sidecar file whose stem is `stem`, whatever its extension.
+    pub fn files_with_stem(&self, stem: &str) -> &[String] {
+        self.by_stem.get(stem).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Which convention a folder already uses, inferred from the sidecars in it.
@@ -188,7 +214,11 @@ pub fn read_rating(image: &Path) -> Option<u8> {
 /// One pass over the folder rather than a lookup per rendered frame: parsing is cheap but not
 /// free, and a library where every image carries a sidecar would otherwise re-read hundreds of
 /// small files on every keypress.
-pub fn scan_directory(dir: &Path, names: &HashSet<String>) -> HashMap<String, u8> {
+pub fn scan_directory(
+    dir: &Path,
+    names: &HashSet<String>,
+    stems: &StemIndex,
+) -> HashMap<String, u8> {
     let mut ratings = HashMap::new();
 
     for name in names.iter().filter(|n| is_sidecar_name(n)) {
@@ -205,13 +235,8 @@ pub fn scan_directory(dir: &Path, names: &HashSet<String>) -> HashMap<String, u8
             ratings.insert(appended_partner, rating);
             continue;
         }
-        for candidate in names.iter().filter(|n| !is_sidecar_name(n)) {
-            if Path::new(candidate)
-                .file_stem()
-                .is_some_and(|s| s.to_string_lossy() == replaced_stem)
-            {
-                ratings.insert(candidate.clone(), rating);
-            }
+        for candidate in stems.files_with_stem(&replaced_stem) {
+            ratings.insert(candidate.clone(), rating);
         }
     }
 
@@ -1068,15 +1093,35 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let stems = StemIndex::new(&names);
 
         assert!(
-            sidecar_has_partner("a.png.xmp", &names),
+            sidecar_has_partner("a.png.xmp", &names, &stems),
             "paired, so hidden"
         );
         assert!(
-            !sidecar_has_partner("gone.xmp", &names),
+            !sidecar_has_partner("gone.xmp", &names, &stems),
             "orphan stays visible so it can be cleaned up"
         );
+    }
+
+    #[test]
+    fn stem_index_finds_every_file_sharing_a_stem_but_no_sidecars() {
+        let names: HashSet<String> = ["a.jpg", "a.png", "a.xmp", "b.png", "noext"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let stems = StemIndex::new(&names);
+
+        let mut a = stems.files_with_stem("a").to_vec();
+        a.sort();
+        assert_eq!(
+            a,
+            ["a.jpg", "a.png"],
+            "replaced sidecars match every extension"
+        );
+        assert_eq!(stems.files_with_stem("noext"), ["noext"]);
+        assert!(stems.files_with_stem("gone").is_empty());
     }
 
     #[test]
@@ -1098,7 +1143,7 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
 
-        let ratings = scan_directory(temp.path(), &names);
+        let ratings = scan_directory(temp.path(), &names, &StemIndex::new(&names));
         assert_eq!(ratings.get("a.png"), Some(&5));
         assert_eq!(ratings.get("b.png"), Some(&2));
         assert_eq!(ratings.get("c.png"), None, "unrated files are absent");

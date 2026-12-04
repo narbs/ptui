@@ -219,6 +219,7 @@ impl FileBrowser {
             .iter()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
+        let stems = ratings::StemIndex::new(&names);
 
         for entry in entries {
             let file_type = entry.file_type()?;
@@ -228,7 +229,9 @@ impl FileBrowser {
             // A sidecar belonging to a file in this folder is ptui's bookkeeping, not
             // content, so it is hidden. An orphaned one stays visible: it is the only
             // sign a user gets that a rated file was deleted from under it.
-            if ratings::is_sidecar_name(&name) && ratings::sidecar_has_partner(&name, &names) {
+            if ratings::is_sidecar_name(&name)
+                && ratings::sidecar_has_partner(&name, &names, &stems)
+            {
                 continue;
             }
 
@@ -261,7 +264,7 @@ impl FileBrowser {
         // cheap but a library where each image has one would otherwise re-read hundreds of
         // small files on every keypress.
         self.sidecar_naming = ratings::detect_naming(&names);
-        let folder_ratings = ratings::scan_directory(Path::new(&self.current_dir), &names);
+        let folder_ratings = ratings::scan_directory(Path::new(&self.current_dir), &names, &stems);
         for file in &mut self.files {
             if let Some(rating) = folder_ratings.get(&file.name) {
                 file.rating = *rating;
