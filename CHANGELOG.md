@@ -1,6 +1,16 @@
 PTUI - Picture TUI - CHANGELOG
 ==============================
 
+Dec 3, 2026
+-----------
+
+PTUI 2.7.11 released. Deleting an image is much faster in large folders that keep
+Adobe-style XMP sidecars (photo.xmp alongside photo.jpg). Matching each sidecar to its
+image searched the whole folder, so re-reading a folder took time proportional to the
+square of its size: with 5,000 images a delete took over two seconds before the next
+image appeared, and now takes about 50ms. Opening a folder and refreshing with r get
+the same speed-up.
+
 Dec 2, 2026
 -----------
 
