@@ -27,3 +27,6 @@ log.txt
 
 # Saved Claude Code session transcripts; release.sh refuses to run with untracked files
 20??-??-??-??????-*.txt
+
+FUNCSPEC.md
+.funcspec
