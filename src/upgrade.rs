@@ -2,7 +2,8 @@
 //! using the method it was installed with.
 //!
 //! - Homebrew -> brew upgrade narbs/tap/narbs-ptui
-//! - Cargo    -> cargo install ptui --locked --force
+//! - Cargo    -> cargo install --git <repo> --tag v<target> ptui --locked --force
+//!   (ptui is not on crates.io: the `ptui` crate there is an unrelated library)
 //! - Script   -> download the release archive for this build's platform,
 //!   verify its SHA256 against checksums.sha256, and replace the running
 //!   binary. This covers AUR, manual downloads and anything else.
@@ -221,7 +222,7 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
     // -- Plan --
     let action = match method {
         Method::Brew => format!("brew upgrade {BREW_FORMULA}"),
-        Method::Cargo => cargo_args(args.to.as_deref()).join(" "),
+        Method::Cargo => cargo_args(&target).join(" "),
         Method::Script => loc.get_with_args(
             "upgrade_plan_download",
             Some(&fluent_args![
@@ -286,7 +287,7 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
     match method {
         Method::Brew => run_tool("brew", &["upgrade", BREW_FORMULA], loc)?,
         Method::Cargo => {
-            let a = cargo_args(args.to.as_deref());
+            let a = cargo_args(&target);
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
             run_tool("cargo", &a, loc)?;
         }
@@ -344,18 +345,20 @@ pub fn detect_method(exe: &Path, cargo_bin: &Option<PathBuf>) -> Method {
 
 // -- Brew / cargo -------------------------------------------------------------
 
-fn cargo_args(to: Option<&str>) -> Vec<String> {
-    let mut a = vec![
-        "install".to_string(),
-        CRATE_NAME.to_string(),
-        "--locked".to_string(),
-        "--force".to_string(),
-    ];
-    if let Some(v) = to {
-        a.push("--version".into());
-        a.push(v.into());
-    }
-    a
+fn cargo_args(target: &str) -> Vec<String> {
+    [
+        "install",
+        "--git",
+        &format!("https://github.com/{REPO}"),
+        "--tag",
+        &format!("v{target}"),
+        CRATE_NAME,
+        "--locked",
+        "--force",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// Run an external tool, streaming its output.
@@ -635,12 +638,20 @@ mod tests {
     }
 
     #[test]
-    fn cargo_args_pin_version() {
+    fn cargo_args_install_from_git_tag() {
         assert_eq!(
-            cargo_args(Some("2.7.5")),
-            ["install", "ptui", "--locked", "--force", "--version", "2.7.5"]
+            cargo_args("2.7.5"),
+            [
+                "install",
+                "--git",
+                "https://github.com/narbs/ptui",
+                "--tag",
+                "v2.7.5",
+                "ptui",
+                "--locked",
+                "--force"
+            ]
         );
-        assert!(!cargo_args(None).contains(&"--version".to_string()));
     }
 
     #[test]
