@@ -1,6 +1,19 @@
 PTUI - Picture TUI - CHANGELOG
 ==============================
 
+Dec 9, 2026
+-----------
+
+PTUI 2.7.12 released. Fixes `ptui upgrade` for cargo installs, which failed with
+"there is nothing to install in `ptui v0.1.0`": ptui is not published on crates.io,
+and the `ptui` crate there is an unrelated library. Cargo upgrades now install the
+release straight from GitHub (`cargo install --git https://github.com/narbs/ptui
+--tag v2.7.12 ptui --locked --force`). Since 2.7.11 and earlier still run the old
+command, upgrade a cargo install to 2.7.12 once by running that command yourself.
+
+Also fixes uppercase sidecars (photo.XMP) being renamed to lowercase when their image
+was copied or moved on macOS or Windows, whose filesystems ignore case by default.
+
 Dec 3, 2026
 -----------
 
