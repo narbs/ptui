@@ -195,11 +195,41 @@ pub fn existing_sidecar(image: &Path) -> Option<PathBuf> {
             }
             .path_for(image);
             if candidate != image && candidate.exists() {
-                return Some(candidate);
+                return Some(on_disk_name(candidate));
             }
         }
     }
     None
+}
+
+/// `path` spelled the way the file is actually named in its folder.
+///
+/// On a case-insensitive filesystem (the macOS and Windows default) probing `a.xmp` also
+/// finds `a.XMP`, and the probed spelling would then misreport which convention the sidecar
+/// uses: carrying it along with its image would quietly rename it to lowercase. Only called
+/// once a sidecar is known to exist, so folders without one never pay for the listing.
+fn on_disk_name(path: PathBuf) -> PathBuf {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return path;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return path;
+    };
+    let mut folded = None;
+    for entry in entries.flatten() {
+        let entry_name = entry.file_name();
+        if entry_name == name {
+            return path;
+        }
+        if folded.is_none()
+            && entry_name
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&name.to_string_lossy())
+        {
+            folded = Some(parent.join(entry_name));
+        }
+    }
+    folded.unwrap_or(path)
 }
 
 /// Read the rating for `image` from its sidecar, if it has one.
@@ -1229,6 +1259,24 @@ mod tests {
             !temp.path().join("a.png.xmp").exists(),
             "move takes the original"
         );
+    }
+
+    #[test]
+    fn transfer_keeps_an_uppercase_sidecar_uppercase() {
+        let temp = TempDir::new().unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let image = write(temp.path(), "a.png", "x");
+        write(temp.path(), "a.XMP", MINIMAL);
+
+        transfer_sidecar(&image, &dest.join("b.png"), true).unwrap();
+        // Compare listed names: on a case-insensitive filesystem `exists()` cannot tell
+        // b.xmp from b.XMP.
+        let names: Vec<String> = fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["b.XMP"]);
     }
 
     #[test]
