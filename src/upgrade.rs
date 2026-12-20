@@ -390,7 +390,7 @@ fn run_tool(program: &str, args: &[&str], loc: &Localization) -> Result<(), Stri
 
 // -- Script (direct download) -------------------------------------------------
 
-/// Release asset name, matching release.sh / release-mac.sh.
+/// Release asset name, matching .github/workflows/release.yml.
 /// Linux:  ptui-<version>-x86_64.tar.gz
 /// macOS:  ptui-<version>-mac-<arch>.tar.gz
 pub fn asset_name(version: &str) -> String {
