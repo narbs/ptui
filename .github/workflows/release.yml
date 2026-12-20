@@ -130,8 +130,9 @@ jobs:
         if: matrix.kind == 'linux'
         run: |
           sudo apt-get update
-          # chafa: the integration tests start the app, which needs the chafa binary.
-          sudo apt-get install -y nasm chafa
+          # chafa + imagemagick: the integration tests start the app, which refuses to
+          # run without chafa and ImageMagick's identify (check_required_applications).
+          sudo apt-get install -y nasm chafa imagemagick
 
       - name: Install build dependencies (macOS)
         if: matrix.kind == 'macos'
