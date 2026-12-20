@@ -35,6 +35,23 @@ jobs:
           done
           echo "APPLE_CERTIFICATE_BASE64 is ${#APPLE_CERTIFICATE_BASE64} characters"
           echo "APPLE_TEAM_ID is ${#APPLE_TEAM_ID} characters (expected 10)"
+          # Shape of the notary credentials, never the values: stray whitespace from a
+          # paste is the usual cause of "account does not exist".
+          shape() {
+            local name=$1 val=$2 trimmed
+            trimmed=$(printf '%s' "$val" | tr -d '[:space:]')
+            printf '%-18s %2d chars' "$name" "${#val}"
+            [ "${#trimmed}" -ne "${#val}" ] && printf ', CONTAINS WHITESPACE (%d chars without it)' "${#trimmed}"
+            case "$name" in
+              APPLE_ID) [[ "$trimmed" == *@*.* ]] && printf ', looks like an email' || printf ', NOT an email address' ;;
+              APPLE_ID_PASSWORD) [[ "$trimmed" =~ ^[a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4}$ ]] \
+                  && printf ', app-specific password format (xxxx-xxxx-xxxx-xxxx)' \
+                  || printf ', NOT the app-specific password format (xxxx-xxxx-xxxx-xxxx)' ;;
+            esac
+            echo
+          }
+          shape APPLE_ID "$APPLE_ID"
+          shape APPLE_ID_PASSWORD "$APPLE_ID_PASSWORD"
           exit $missing
 
       - name: Certificate decodes and imports
@@ -93,8 +110,11 @@ jobs:
       - name: Notary credentials are accepted (read-only)
         shell: bash
         run: |
-          if xcrun notarytool history --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" \
-               --team-id "$APPLE_TEAM_ID" --output-format json > "$RUNNER_TEMP/hist.json" 2> "$RUNNER_TEMP/err.txt"; then
+          ID=$(printf '%s' "$APPLE_ID" | tr -d '[:space:]')
+          PW=$(printf '%s' "$APPLE_ID_PASSWORD" | tr -d '[:space:]')
+          TEAM=$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]')
+          if xcrun notarytool history --apple-id "$ID" --password "$PW" \
+               --team-id "$TEAM" --output-format json > "$RUNNER_TEMP/hist.json" 2> "$RUNNER_TEMP/err.txt"; then
             echo "notarytool accepted the credentials ($(grep -o '"id"' "$RUNNER_TEMP/hist.json" | wc -l | tr -d ' ') past submissions on this team)"
           else
             echo "::error::notarytool rejected APPLE_ID / APPLE_ID_PASSWORD / APPLE_TEAM_ID (APPLE_ID_PASSWORD must be an app-specific password)"
