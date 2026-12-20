@@ -748,7 +748,7 @@ impl ChafaTui {
             let file_path = &file.path;
             let sidecar_source = PathBuf::from(file_path);
 
-            match std::fs::remove_file(file_path) {
+            match trash::delete(file_path) {
                 Ok(()) => {
                     // Remove the rating alongside the file, so ptui does not leave behind
                     // the orphaned sidecars that tools which only write them accumulate.
@@ -760,7 +760,7 @@ impl ChafaTui {
 
                     let current_debug = self.preview_manager.get_debug_info();
                     self.preview_manager.debug_info =
-                        format!("{} | Deleted: {}", current_debug, file_name);
+                        format!("{} | Trashed: {}", current_debug, file_name);
 
                     // Refresh file list to remove deleted file. The deleted file is gone
                     // from the fallback list, so the selection lands on the file that
@@ -798,7 +798,7 @@ impl ChafaTui {
                     }
                 }
                 Err(e) => {
-                    self.append_message(format!("ERROR: Failed to delete {}: {}", file_name, e));
+                    self.append_message(format!("ERROR: Failed to move {} to trash: {}", file_name, e));
                 }
             }
         }

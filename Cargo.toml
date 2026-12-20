@@ -47,6 +47,7 @@ tempfile = "3.12"
 quick-xml = "0.41"
 ureq = { version = "2.10", default-features = false, features = ["tls", "gzip"] }
 sha2 = "0.10"
+trash = "5.4.2"
 
 [features]
 default = []
