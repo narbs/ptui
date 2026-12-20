@@ -34,15 +34,21 @@ What the release workflow does
 Triggered by the `vX.Y.Z` tag. Jobs:
 
 - **version** - checks the tag matches `Cargo.toml` and that the CHANGELOG entry exists.
-- **build** - builds with `--features fast-jpeg` for Linux x86_64 (`ubuntu-24.04`) and
-  macOS arm64 + x86_64, runs the tests on Linux, packs each binary as
-  `ptui-X.Y.Z-x86_64.tar.gz` / `ptui-X.Y.Z-mac-<arch>.tar.gz` (the names
-  `src/upgrade.rs` expects), and runs `ptui --version` from each tarball. The Linux
-  tarball also carries LICENSE, README/NEWS/CHANGELOG and the example config, because
-  the AUR package installs them from it.
+- **build** - builds with `--features fast-jpeg` for Linux x86_64 and aarch64 (on
+  Ubuntu 22.04, so the binaries need only glibc 2.35 - Homebrew on Linux's minimum,
+  and enough for Debian 12; the build fails if that creeps up) and macOS arm64 +
+  x86_64. Runs the tests on Linux. **Signs the macOS binaries** with the Developer ID
+  Application certificate (hardened runtime, secure timestamp) and **notarizes** them
+  with Apple. Packs each as the name `src/upgrade.rs` expects -
+  `ptui-X.Y.Z-x86_64.tar.gz`, `ptui-X.Y.Z-aarch64.tar.gz`,
+  `ptui-X.Y.Z-mac-arm64.tar.gz`, `ptui-X.Y.Z-mac-x86_64.tar.gz` - and runs
+  `ptui --version` from each. The Linux tarballs also carry LICENSE, README/NEWS/CHANGELOG
+  and the example config, because the AUR package installs them from the x86_64 one.
 - **publish** - creates the GitHub release with the CHANGELOG entry as notes, uploads the
-  three tarballs and one `checksums.sha256` (what `ptui upgrade` verifies against). A
-  re-run updates the notes and replaces the assets.
+  four tarballs and one `checksums.sha256` (what `ptui upgrade` verifies against). It
+  also uploads `ptui-X.Y.Z-mac-aarch64.tar.gz`, an identical copy of the arm64 one:
+  `ptui upgrade` in 2.8.0 and earlier asked for that name on Apple Silicon, so this lets
+  those versions upgrade. A re-run updates the notes and replaces the assets.
 - **aur** - in an `archlinux:base-devel` container: downloads the Linux asset *as
   published* (so the checksum is of the bytes AUR users will fetch), renders
   `packaging/aur/PKGBUILD` with `packaging/aur/render.sh` (pkgver, sha256sums,
@@ -51,16 +57,19 @@ Triggered by the `vX.Y.Z` tag. Jobs:
   is pinned in `packaging/aur/known_hosts`.
 - **homebrew** - calls `.github/workflows/homebrew.yml`, which taps `narbs/tap`, trusts the
   `narbs-ptui` formula (Homebrew 6 refuses untrusted non-official taps) and runs
-  `./update-ptui-homebrew.sh X.Y.Z`: a pull request to the tap bumping the formula to the
-  tag tarball, waits for the tap's CI to build and test it (`check-homebrew-ci.sh
-  --formula`), then squash-merges it.
+  `./update-ptui-homebrew.sh X.Y.Z`: renders `packaging/homebrew/narbs-ptui.rb` with the
+  release's checksums (the formula installs the prebuilt binaries, no compiling), opens
+  a pull request to the tap, waits for the tap's CI to install and test it
+  (`check-homebrew-ci.sh --formula`), then squash-merges it.
 
 Pre-release tags (`vX.Y.Z-rc1`) publish a GitHub pre-release and skip AUR and Homebrew.
 
 Rehearsals on pull requests: a PR that changes the workflow, `packaging/`, `scripts/`,
 the Homebrew scripts or `Cargo.toml`/`Cargo.lock` runs the same workflow without
-publishing - all three builds, the release notes, the AUR render, an AUR SSH login
-check, and a Homebrew tap-token check. Nothing is pushed anywhere.
+publishing - all four builds (macOS signed and notarized), the release notes, the AUR
+render, an AUR SSH login check, and a Homebrew tap-token check. Nothing is pushed
+anywhere. Dependabot's PRs get no repository secrets, so on those the macOS binaries are
+left unsigned and the credential checks are skipped.
 
 `.github/workflows/ci.yml` runs clippy and the tests on Linux and macOS for every push
 to `main` and every pull request.
@@ -75,6 +84,22 @@ Repository secrets (Settings -> Secrets and variables -> Actions):
 - `HOMEBREW_TAP_TOKEN` - a fine-grained personal access token for `narbs/homebrew-tap`
   only, with Contents: read and write, Pull requests: read and write, Actions: read.
   Set an expiry and renew it before then.
+- macOS signing and notarization (same names as funcspec-cli):
+  - `APPLE_CERTIFICATE_BASE64` - the **Developer ID Application: Tambit Software LLC**
+    certificate with its private key, exported from Keychain Access as `.p12`, base64.
+    Not an Apple Distribution certificate (App Store only). **Expires 2027-02-01**:
+    renew it and update this and the next secret before then, or releases fail to sign.
+  - `APPLE_CERTIFICATE_PASSWORD` - the `.p12` export password.
+  - `APPLE_ID` - the Apple ID's **primary** email (christian@tambitsoftware.com), not a
+    sign-in alias: notarytool rejects an alias with "The account does not exist".
+  - `APPLE_ID_PASSWORD` - an app-specific password for that Apple ID
+    (account.apple.com -> Sign-In and Security -> App-Specific Passwords), format
+    `xxxx-xxxx-xxxx-xxxx`, not the account password.
+  - `APPLE_TEAM_ID` - `89A85NT3Y4`.
+
+  Check them without releasing anything: `gh workflow run check-signing.yml -R narbs/ptui`
+  (imports the certificate, signs a scratch binary, and checks the notary credentials
+  read-only; prints names, dates and pass/fail, never values).
 
 If a release fails part-way
 ---------------------------
