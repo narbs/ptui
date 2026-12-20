@@ -6,7 +6,6 @@ authors = ["Christian Clare"]
 description = "Picture TUI - terminal image viewer with a file browser and live previews"
 license = "MIT"
 repository = "https://github.com/narbs/ptui"
-homepage = "https://github.com/narbs/ptui"
 categories = ["image","photo","TUI"]
 keywords = ["chafa","image","picture","photo","browser","TUI"]
 readme = "README.md"
