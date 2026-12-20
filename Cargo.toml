@@ -28,15 +28,12 @@ crossterm = "0.29.0"
 ansi-to-tui = "8.0.1"
 dirs = "6.0.0"
 fluent = "0.17.0"
-fluent-langneg = "0.14.1"
 serde_json = "1.0.143"
 serde = { version = "1.0.219", features = ["derive"] }
 unic-langid = "0.9.6"
 notify = "8.2.0"
-terani = "0.1.0"
 content_inspector = "0.2.4"
 clap = { version = "4.0", features = ["derive"] }
-viuer = { version = "0.11.0" }
 image = { version = "0.25", features = ["rayon"] }
 base64 = "0.22"
 ratatui = "0.30"
@@ -52,9 +49,6 @@ trash = "5.4.2"
 default = []
 fast-jpeg = ["turbojpeg"]
 debug-output = []
-
-[build-dependencies]
-cc = "1.2.37"
 
 [dev-dependencies]
 tempfile = "3.12"
