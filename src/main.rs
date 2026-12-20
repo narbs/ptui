@@ -19,12 +19,12 @@ mod test_utils;
 use app::ChafaTui;
 use clap::Command;
 use config::PTuiConfig;
-use localization::Localization;
 use crossterm::{
     event::{self, Event},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
+use localization::Localization;
 use ratatui::{Terminal, backend::CrosstermBackend};
 use std::io::stdout;
 use std::time::{Duration, Instant};
@@ -36,9 +36,8 @@ fn resolve_localization() -> Localization {
     let locale = PTuiConfig::load()
         .map(|loaded| loaded.config.get_locale())
         .unwrap_or_else(|_| "en".to_string());
-    Localization::new(&locale).unwrap_or_else(|_| {
-        Localization::new("en").expect("the embedded en locale must load")
-    })
+    Localization::new(&locale)
+        .unwrap_or_else(|_| Localization::new("en").expect("the embedded en locale must load"))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

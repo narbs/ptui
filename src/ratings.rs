@@ -1240,7 +1240,10 @@ mod tests {
         let image = write(temp.path(), "a.png", "x");
         write(temp.path(), "a.png.xmp", MINIMAL);
 
-        assert_eq!(existing_sidecar(&image), Some(temp.path().join("a.png.xmp")));
+        assert_eq!(
+            existing_sidecar(&image),
+            Some(temp.path().join("a.png.xmp"))
+        );
     }
 
     #[test]

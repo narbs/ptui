@@ -799,7 +799,10 @@ impl ChafaTui {
                     }
                 }
                 Err(e) => {
-                    self.append_message(format!("ERROR: Failed to move {} to trash: {}", file_name, e));
+                    self.append_message(format!(
+                        "ERROR: Failed to move {} to trash: {}",
+                        file_name, e
+                    ));
                 }
             }
         }

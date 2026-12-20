@@ -223,7 +223,10 @@ mod tests {
     fn parses_versions() {
         assert_eq!(Version::parse("v1.2.3").unwrap().core, (1, 2, 3));
         assert_eq!(Version::parse("2.7.6").unwrap().core, (2, 7, 6));
-        assert_eq!(Version::parse("1.0.0-rc1").unwrap().pre.as_deref(), Some("rc1"));
+        assert_eq!(
+            Version::parse("1.0.0-rc1").unwrap().pre.as_deref(),
+            Some("rc1")
+        );
         assert_eq!(Version::parse("1.0.0+abc").unwrap().core, (1, 0, 0));
         assert!(Version::parse("1.2").is_none());
         assert!(Version::parse("1.2.3.4").is_none());

@@ -429,10 +429,8 @@ mod tests {
     /// install writes, so it has to change whenever a default does.
     #[test]
     fn test_example_config_matches_defaults() {
-        let example: serde_json::Value = serde_json::from_str(include_str!(
-            "../docs/example.config.ptui.json"
-        ))
-        .unwrap();
+        let example: serde_json::Value =
+            serde_json::from_str(include_str!("../docs/example.config.ptui.json")).unwrap();
         let defaults = serde_json::to_value(PTuiConfig::default()).unwrap();
         assert_eq!(example, defaults);
     }

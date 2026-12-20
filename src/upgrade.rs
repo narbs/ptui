@@ -157,7 +157,10 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
 
     if let Some(to) = &args.to {
         if Version::parse(to).is_none() {
-            return Err(loc.get_with_args("upgrade_invalid_to", Some(&fluent_args!["to" => to.as_str()])));
+            return Err(loc.get_with_args(
+                "upgrade_invalid_to",
+                Some(&fluent_args!["to" => to.as_str()]),
+            ));
         }
         if method == Method::Brew {
             return Err(loc.get("upgrade_brew_no_to"));
@@ -195,7 +198,10 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
         } else {
             println!(
                 "{}",
-                loc.get_with_args("upgrade_up_to_date", Some(&fluent_args!["current" => current]))
+                loc.get_with_args(
+                    "upgrade_up_to_date",
+                    Some(&fluent_args!["current" => current])
+                )
             );
         }
         return Ok(());
@@ -213,7 +219,10 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
         if is_newer(current, &target) {
             println!(
                 "{}",
-                loc.get_with_args("upgrade_ahead", Some(&fluent_args!["target" => target.as_str()]))
+                loc.get_with_args(
+                    "upgrade_ahead",
+                    Some(&fluent_args!["target" => target.as_str()])
+                )
             );
         }
         return Ok(());
@@ -270,7 +279,10 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
     }
     println!(
         "{}",
-        loc.get_with_args("upgrade_will_run", Some(&fluent_args!["action" => action.as_str()]))
+        loc.get_with_args(
+            "upgrade_will_run",
+            Some(&fluent_args!["action" => action.as_str()])
+        )
     );
 
     if !args.yes {
@@ -296,7 +308,10 @@ pub fn run(args: UpgradeArgs, loc: &Localization) -> Result<(), String> {
 
     println!(
         "{}",
-        loc.get_with_args("upgrade_installed", Some(&fluent_args!["target" => target.as_str()]))
+        loc.get_with_args(
+            "upgrade_installed",
+            Some(&fluent_args!["target" => target.as_str()])
+        )
     );
     Ok(())
 }
@@ -412,10 +427,12 @@ fn binary_name() -> &'static str {
 /// so `format!("{:x}", digest)` does not compile.
 pub fn sha256_hex(data: &[u8]) -> String {
     use std::fmt::Write;
-    Sha256::digest(data).iter().fold(String::with_capacity(64), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    })
+    Sha256::digest(data)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
 }
 
 /// Find the SHA256 for asset in a checksums.sha256 file.
@@ -428,7 +445,12 @@ pub fn find_checksum<'a>(checksums: &'a str, asset: &str) -> Option<&'a str> {
     })
 }
 
-fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -> Result<(), String> {
+fn script_upgrade(
+    exe: &Path,
+    version: &str,
+    timeout: u64,
+    loc: &Localization,
+) -> Result<(), String> {
     let dir = exe
         .parent()
         .ok_or_else(|| loc.get("upgrade_err_no_parent"))?;
@@ -440,10 +462,16 @@ fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -
 
     eprintln!(
         "{}",
-        loc.get_with_args("upgrade_downloading", Some(&fluent_args!["asset" => asset.as_str()]))
+        loc.get_with_args(
+            "upgrade_downloading",
+            Some(&fluent_args!["asset" => asset.as_str()])
+        )
     );
     let checksums = http_get_string(&format!("{base}/checksums.sha256"), timeout).map_err(|e| {
-        loc.get_with_args("upgrade_err_download_checksums", Some(&fluent_args!["error" => e]))
+        loc.get_with_args(
+            "upgrade_err_download_checksums",
+            Some(&fluent_args!["error" => e]),
+        )
     })?;
     let archive = http_get_bytes(&format!("{base}/{asset}"), timeout).map_err(|e| {
         loc.get_with_args(
@@ -453,7 +481,10 @@ fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -
     })?;
 
     let expected = find_checksum(&checksums, &asset).ok_or_else(|| {
-        loc.get_with_args("upgrade_err_checksum_missing", Some(&fluent_args!["asset" => asset.as_str()]))
+        loc.get_with_args(
+            "upgrade_err_checksum_missing",
+            Some(&fluent_args!["asset" => asset.as_str()]),
+        )
     })?;
     let actual = sha256_hex(&archive);
     if !expected.eq_ignore_ascii_case(&actual) {
@@ -467,11 +498,18 @@ fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -
         ));
     }
 
-    let tmp = tempfile::tempdir()
-        .map_err(|e| loc.get_with_args("upgrade_err_temp_dir", Some(&fluent_args!["error" => e.to_string()])))?;
+    let tmp = tempfile::tempdir().map_err(|e| {
+        loc.get_with_args(
+            "upgrade_err_temp_dir",
+            Some(&fluent_args!["error" => e.to_string()]),
+        )
+    })?;
     let archive_path = tmp.path().join(&asset);
     std::fs::write(&archive_path, &archive).map_err(|e| {
-        loc.get_with_args("upgrade_err_write_archive", Some(&fluent_args!["error" => e.to_string()]))
+        loc.get_with_args(
+            "upgrade_err_write_archive",
+            Some(&fluent_args!["error" => e.to_string()]),
+        )
     })?;
     extract(&archive_path, tmp.path(), loc)?;
     let new_bin = tmp.path().join(binary_name());
@@ -484,9 +522,14 @@ fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&new_bin, std::fs::Permissions::from_mode(0o755)).map_err(|e| {
-            loc.get_with_args("upgrade_err_permissions", Some(&fluent_args!["error" => e.to_string()]))
-        })?;
+        std::fs::set_permissions(&new_bin, std::fs::Permissions::from_mode(0o755)).map_err(
+            |e| {
+                loc.get_with_args(
+                    "upgrade_err_permissions",
+                    Some(&fluent_args!["error" => e.to_string()]),
+                )
+            },
+        )?;
     }
 
     replace_binary(exe, &new_bin, loc)?;
@@ -500,7 +543,10 @@ fn replace_binary(exe: &Path, new_bin: &Path, loc: &Localization) -> Result<(), 
     let aside = exe.with_extension("old");
     let _ = std::fs::remove_file(&aside);
     std::fs::rename(exe, &aside).map_err(|e| {
-        loc.get_with_args("upgrade_err_move_aside", Some(&fluent_args!["error" => e.to_string()]))
+        loc.get_with_args(
+            "upgrade_err_move_aside",
+            Some(&fluent_args!["error" => e.to_string()]),
+        )
     })?;
     match std::fs::rename(new_bin, exe).or_else(|_| std::fs::copy(new_bin, exe).map(|_| ())) {
         Ok(()) => {
@@ -509,7 +555,10 @@ fn replace_binary(exe: &Path, new_bin: &Path, loc: &Localization) -> Result<(), 
         }
         Err(e) => {
             let _ = std::fs::rename(&aside, exe);
-            Err(loc.get_with_args("upgrade_err_install_new", Some(&fluent_args!["error" => e.to_string()])))
+            Err(loc.get_with_args(
+                "upgrade_err_install_new",
+                Some(&fluent_args!["error" => e.to_string()]),
+            ))
         }
     }
 }
@@ -524,7 +573,10 @@ fn extract(archive: &Path, into: &Path, loc: &Localization) -> Result<(), String
         .arg(into)
         .status()
         .map_err(|e| {
-            loc.get_with_args("upgrade_err_extract_run", Some(&fluent_args!["error" => e.to_string()]))
+            loc.get_with_args(
+                "upgrade_err_extract_run",
+                Some(&fluent_args!["error" => e.to_string()]),
+            )
         })?;
     if !status.success() {
         return Err(loc.get_with_args(
@@ -756,7 +808,10 @@ mod tests {
                 let s = loc.get_with_args(key, Some(&args));
                 assert_ne!(s, *key, "{locale}: missing {key}");
                 assert!(!s.is_empty(), "{locale}: empty {key}");
-                assert!(!s.contains("{$"), "{locale}: unfilled placeholder in {key}: {s}");
+                assert!(
+                    !s.contains("{$"),
+                    "{locale}: unfilled placeholder in {key}: {s}"
+                );
             }
         }
     }
