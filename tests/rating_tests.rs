@@ -312,7 +312,8 @@ fn deleting_a_file_clears_both_kinds_of_rating() {
     state.set_fallback_rating(&photo, 5);
 
     fs::remove_file(&photo).unwrap();
-    ratings::remove_sidecar(&photo).unwrap();
+    // What delete_current_file does, with remove_file standing in for the trash.
+    fs::remove_file(ratings::existing_sidecar(&photo).expect("a sidecar")).unwrap();
     state.set_fallback_rating(&photo, 0);
 
     assert!(
