@@ -59,7 +59,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve version (tag on release, Cargo.toml on rehearsal)
         id: v
@@ -111,7 +111,7 @@ jobs:
             asset: mac-x86_64
             kind: macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -176,7 +176,7 @@ jobs:
           "$RUNNER_TEMP/ptui" --version | tee /dev/stderr | grep -qF "${{ needs.version.outputs.version }}"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: ${{ steps.pkg.outputs.tarball }}
@@ -187,10 +187,10 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
 
@@ -246,7 +246,7 @@ jobs:
       - name: Install tools
         run: pacman -Syu --noconfirm --needed git openssh
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download the published Linux asset (release only)
         id: asset
@@ -266,7 +266,7 @@ jobs:
 
       - name: Download build artifact (rehearsal)
         if: env.IS_RELEASE != 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: x86_64
           path: _asset
@@ -292,7 +292,10 @@ jobs:
           su builder -c "cd '$GITHUB_WORKSPACE/_aur-out' && makepkg --nodeps --noconfirm"
           ls -l "$GITHUB_WORKSPACE"/_aur-out/*.pkg.tar.zst
 
+      # GitHub withholds repository secrets from Dependabot-triggered runs, so a
+      # credential check could never pass on its PRs. The render above still runs.
       - name: Set up AUR SSH
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         shell: bash
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
@@ -334,7 +337,11 @@ jobs:
   homebrew:
     name: Homebrew
     needs: [version, publish]
-    if: needs.version.outputs.prerelease != 'true'
+    # Skipped on Dependabot PRs: their runs get no repository secrets, and a rehearsal
+    # here only checks the tap token.
+    if: >-
+      needs.version.outputs.prerelease != 'true' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     uses: ./.github/workflows/homebrew.yml
     with:
       version: ${{ needs.version.outputs.version }}

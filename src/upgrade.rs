@@ -406,6 +406,18 @@ fn binary_name() -> &'static str {
     "ptui"
 }
 
+/// The SHA256 of `data` as lowercase hex, the form checksums.sha256 uses.
+///
+/// Formatted byte by byte: since sha2 0.11 the digest type no longer implements LowerHex,
+/// so `format!("{:x}", digest)` does not compile.
+pub fn sha256_hex(data: &[u8]) -> String {
+    use std::fmt::Write;
+    Sha256::digest(data).iter().fold(String::with_capacity(64), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
+}
+
 /// Find the SHA256 for asset in a checksums.sha256 file.
 pub fn find_checksum<'a>(checksums: &'a str, asset: &str) -> Option<&'a str> {
     checksums.lines().find_map(|line| {
@@ -443,7 +455,7 @@ fn script_upgrade(exe: &Path, version: &str, timeout: u64, loc: &Localization) -
     let expected = find_checksum(&checksums, &asset).ok_or_else(|| {
         loc.get_with_args("upgrade_err_checksum_missing", Some(&fluent_args!["asset" => asset.as_str()]))
     })?;
-    let actual = format!("{:x}", Sha256::digest(&archive));
+    let actual = sha256_hex(&archive);
     if !expected.eq_ignore_ascii_case(&actual) {
         return Err(loc.get_with_args(
             "upgrade_err_checksum_mismatch",
@@ -579,6 +591,20 @@ pub fn http_get_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FIPS 180-2 test vectors: the hex must be exact, since `ptui upgrade` compares it
+    /// against checksums.sha256 to decide whether to install a download.
+    #[test]
+    fn sha256_hex_matches_the_standard_test_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn detects_homebrew_paths() {
