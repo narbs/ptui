@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame and GitHub's blame view.
+# Local setup (once per clone): git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: cargo fmt
+a3e373ab1f376af014f117cbabaafa78742fd5ff

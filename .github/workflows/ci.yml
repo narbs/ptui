@@ -24,7 +24,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -38,6 +38,9 @@ jobs:
       - name: Install runtime tools (macOS)
         if: runner.os == 'macOS'
         run: brew install chafa imagemagick
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       # Default features: no fast-jpeg, so no nasm needed. The release workflow
       # builds and tests the fast-jpeg configuration that ships.
