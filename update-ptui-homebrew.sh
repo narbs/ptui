@@ -118,7 +118,7 @@ fi
 TEMPLATE="$SCRIPT_DIR/packaging/homebrew/narbs-ptui.rb"
 RELEASE_URL="https://github.com/narbs/ptui/releases/download/v${VERSION}"
 
-if grep -qE "^  version \"${VERSION//./\\.}\"$" "$FORMULA_FILE"; then
+if grep -qF "releases/download/v${VERSION}/" "$FORMULA_FILE"; then
   echo "The formula is already at v${VERSION}; nothing to do."
   exit 0
 fi
@@ -154,7 +154,7 @@ sed -e '/^#/d' \
     -e "s|@SHA256_LINUX_X86_64@|${LINUX_X86_64}|" \
     "$TEMPLATE" > "$FORMULA_FILE"
 
-if grep -q '@[A-Z0-9_]*@' "$FORMULA_FILE" || ! grep -qF "version \"${VERSION}\"" "$FORMULA_FILE"; then
+if grep -q '@[A-Z0-9_]*@' "$FORMULA_FILE" || ! grep -qF "releases/download/v${VERSION}/" "$FORMULA_FILE"; then
   echo "Error: the formula was not rendered as expected; leaving it for inspection:" >&2
   git diff >&2
   exit 1

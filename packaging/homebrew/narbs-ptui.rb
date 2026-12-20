@@ -8,10 +8,12 @@
 # It installs the prebuilt release binaries rather than building from source: the
 # binaries need only the C library, so installs take seconds and need no Rust toolchain.
 # The Linux builds target glibc 2.35, Homebrew on Linux's minimum.
+#
+# No `version` line: Homebrew 7 reads it from the URLs (brew audit rejects it as
+# redundant). Older Homebrew misreads these URLs ("64"), but brew updates itself.
 class NarbsPtui < Formula
   desc "Terminal image viewer with a file browser and live previews"
   homepage "https://github.com/narbs/ptui"
-  version "@VERSION@"
   license "MIT"
 
   # Run-time tools ptui shells out to (it checks for both at startup).
