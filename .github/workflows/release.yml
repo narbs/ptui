@@ -7,8 +7,8 @@ name: Release
 #   publish    GitHub release: notes from CHANGELOG.md, the 3 tarballs, one checksums.sha256
 #   aur        renders packaging/aur/PKGBUILD against the PUBLISHED Linux asset,
 #              verifies it, pushes to ssh://aur@aur.archlinux.org/ptui.git
-#   homebrew   update-ptui-homebrew.sh: tap PR -> waits for the tap's CI to build and
-#              test the formula -> merges
+#   homebrew   homebrew.yml (reusable; also runnable by hand for a released version):
+#              tap PR -> waits for the tap's CI to build and test the formula -> merges
 #
 # On a pull request that touches the release machinery, the same jobs run as a
 # rehearsal: everything is built and rendered, credentials are checked, and nothing
@@ -34,6 +34,7 @@ on:
       - "scripts/**"
       - "update-ptui-homebrew.sh"
       - "check-homebrew-ci.sh"
+      - ".github/workflows/homebrew.yml"
       - "Cargo.toml"
       - "Cargo.lock"
 
@@ -331,41 +332,12 @@ jobs:
           fi
 
   homebrew:
-    name: Homebrew tap (narbs-ptui)
+    name: Homebrew
     needs: [version, publish]
     if: needs.version.outputs.prerelease != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check the tap token
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          [ -n "$GH_TOKEN" ] || { echo "::error::HOMEBREW_TAP_TOKEN secret is not set"; exit 1; }
-          [ "$(gh api repos/narbs/homebrew-tap --jq .permissions.push)" = "true" ] \
-            || { echo "::error::HOMEBREW_TAP_TOKEN cannot push to narbs/homebrew-tap"; exit 1; }
-          gh api repos/narbs/homebrew-tap/actions/runs -q '.total_count' >/dev/null \
-            || { echo "::error::HOMEBREW_TAP_TOKEN cannot read the tap's Actions runs"; exit 1; }
-          echo "Tap token OK"
-
-      - name: Set up Homebrew
-        if: env.IS_RELEASE == 'true'
-        uses: Homebrew/actions/setup-homebrew@main
-
-      - name: Tap PR, wait for the tap's CI, merge
-        if: env.IS_RELEASE == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          brew tap narbs/tap
-          TAP_DIR="$(brew --repository narbs/homebrew-tap)"
-          git -C "$TAP_DIR" remote set-url origin \
-            "https://x-access-token:${GH_TOKEN}@github.com/narbs/homebrew-tap.git"
-          git -C "$TAP_DIR" config user.name "Christian Clare"
-          git -C "$TAP_DIR" config user.email "christian@tambitsoftware.com"
-          PTUI_TAP_DIR="$TAP_DIR" ./update-ptui-homebrew.sh "$VERSION"
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

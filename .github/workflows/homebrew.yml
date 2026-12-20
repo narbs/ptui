@@ -1,0 +1,94 @@
+name: Homebrew tap
+
+# Bump narbs/homebrew-tap's narbs-ptui formula to a released version:
+# update-ptui-homebrew.sh opens a tap PR, waits for the tap's CI to build and test
+# the formula, then squash-merges it.
+#
+# Called by release.yml for every release. Also runnable by hand for a version that
+# is already released (e.g. to retry after a failure) — this never rebuilds or
+# touches the release assets:
+#
+#   gh workflow run homebrew.yml -R narbs/ptui -f version=2.8.0
+#
+# Secret: HOMEBREW_TAP_TOKEN — fine-grained PAT for narbs/homebrew-tap with
+# Contents RW, Pull requests RW, Actions read.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to publish, without the v (e.g. 2.8.0)
+        required: true
+        type: string
+      publish:
+        description: false = only check the token (release rehearsal)
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version, without the v (e.g. 2.8.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  homebrew:
+    name: Homebrew tap (narbs-ptui)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      VERSION: ${{ inputs.version }}
+      # workflow_dispatch has no "publish" input: a manual run always publishes.
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' || inputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tap token
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::HOMEBREW_TAP_TOKEN secret is not set"; exit 1; }
+          [ "$(gh api repos/narbs/homebrew-tap --jq .permissions.push)" = "true" ] \
+            || { echo "::error::HOMEBREW_TAP_TOKEN cannot push to narbs/homebrew-tap"; exit 1; }
+          gh api repos/narbs/homebrew-tap/actions/runs -q '.total_count' >/dev/null \
+            || { echo "::error::HOMEBREW_TAP_TOKEN cannot read the tap's Actions runs"; exit 1; }
+          echo "Tap token OK"
+
+      - name: Check the release exists
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null \
+            || { echo "::error::no GitHub release v$VERSION"; exit 1; }
+
+      - name: Set up Homebrew
+        if: env.PUBLISH == 'true'
+        uses: Homebrew/actions/setup-homebrew@main
+
+      - name: Tap PR, wait for the tap's CI, merge
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          brew tap narbs/tap
+          # Homebrew 6 refuses to load formulae from non-official taps until trusted.
+          # Trust only the formula we publish, not the whole tap.
+          brew trust --formula narbs/tap/narbs-ptui
+          TAP_DIR="$(brew --repository narbs/homebrew-tap)"
+          git -C "$TAP_DIR" remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/narbs/homebrew-tap.git"
+          git -C "$TAP_DIR" config user.name "Christian Clare"
+          git -C "$TAP_DIR" config user.email "christian@tambitsoftware.com"
+          PTUI_TAP_DIR="$TAP_DIR" ./update-ptui-homebrew.sh "$VERSION"

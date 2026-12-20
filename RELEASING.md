@@ -49,9 +49,11 @@ Triggered by the `vX.Y.Z` tag. Jobs:
   `.SRCINFO`), builds the package with `makepkg` to prove it verifies and installs, and
   pushes `PKGBUILD` + `.SRCINFO` to `ssh://aur@aur.archlinux.org/ptui.git`. AUR's host key
   is pinned in `packaging/aur/known_hosts`.
-- **homebrew** - taps `narbs/tap` and runs `./update-ptui-homebrew.sh X.Y.Z`: a pull
-  request to the tap bumping the formula to the tag tarball, waits for the tap's CI to
-  build and test it (`check-homebrew-ci.sh --formula`), then squash-merges it.
+- **homebrew** - calls `.github/workflows/homebrew.yml`, which taps `narbs/tap`, trusts the
+  `narbs-ptui` formula (Homebrew 6 refuses untrusted non-official taps) and runs
+  `./update-ptui-homebrew.sh X.Y.Z`: a pull request to the tap bumping the formula to the
+  tag tarball, waits for the tap's CI to build and test it (`check-homebrew-ci.sh
+  --formula`), then squash-merges it.
 
 Pre-release tags (`vX.Y.Z-rc1`) publish a GitHub pre-release and skip AUR and Homebrew.
 
@@ -83,6 +85,15 @@ and the Homebrew script finds an already-open PR or an already-updated formula. 
 Homebrew tap's CI fails, the PR is left open and unmerged (users stay on the previous
 version); push a fix to its branch, then re-run the job or run
 `./update-ptui-homebrew.sh X.Y.Z` locally.
+
+A re-run uses the workflow files as they were at the tag. If the fix is in a workflow,
+re-run the Homebrew step from `main` for the released version instead - it never
+rebuilds or touches the release assets:
+
+    gh workflow run homebrew.yml -R narbs/ptui -f version=X.Y.Z
+
+Don't re-run the whole release for that: rebuilding replaces the tarballs with different
+bytes, which no longer match the checksum the AUR package was published with.
 
 Packaging lives in this repository: change `packaging/aur/PKGBUILD` here, not in the AUR
 repository, since each release overwrites it. To check a change locally on Arch:
