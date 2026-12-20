@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "ptui"
-version = "2.7.11"
+version = "2.8.0"
 dependencies = [
  "ansi-to-tui",
  "base64",
