@@ -750,10 +750,11 @@ impl ChafaTui {
 
             match trash::delete(file_path) {
                 Ok(()) => {
-                    // Remove the rating alongside the file, so ptui does not leave behind
-                    // the orphaned sidecars that tools which only write them accumulate.
-                    if let Err(e) = ratings::remove_sidecar(&sidecar_source) {
-                        self.append_message(format!("WARNING: Failed to remove sidecar: {}", e));
+                    // Trash the rating's sidecar alongside the file, so ptui does not leave
+                    // behind the orphans that tools which only write sidecars accumulate, and
+                    // restoring the file from the trash can bring its sidecar back with it.
+                    if let Err(e) = ratings::trash_sidecar(&sidecar_source) {
+                        self.append_message(format!("WARNING: Failed to trash sidecar: {}", e));
                     }
                     self.app_state.set_fallback_rating(&sidecar_source, 0);
                     self.app_state.save();

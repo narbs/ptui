@@ -310,13 +310,14 @@ pub fn set_rating(
     Ok(Some(target))
 }
 
-/// Delete the sidecar belonging to `image`, if there is one.
+/// Move the sidecar belonging to `image` to the trash, if there is one.
 ///
-/// Called when the image is deleted, so ptui does not leave behind the orphans that a tool
-/// which writes sidecars but does not manage them accumulates.
-pub fn remove_sidecar(image: &Path) -> Result<(), Box<dyn Error>> {
+/// Called when the image itself is moved to the trash, so the two can be restored together:
+/// deleting the sidecar outright would bring a restored image back without its rating or the
+/// edits other tools keep in it.
+pub fn trash_sidecar(image: &Path) -> Result<(), Box<dyn Error>> {
     if let Some(sidecar) = existing_sidecar(image) {
-        fs::remove_file(sidecar)?;
+        trash::delete(sidecar)?;
     }
     Ok(())
 }
@@ -1232,13 +1233,14 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_image_removes_its_sidecar() {
+    fn an_images_sidecar_is_found_to_trash_with_it() {
+        // trash_sidecar moves exactly this file; the trash itself is not exercised here, so
+        // the tests do not fill the real trash.
         let temp = TempDir::new().unwrap();
         let image = write(temp.path(), "a.png", "x");
         write(temp.path(), "a.png.xmp", MINIMAL);
 
-        remove_sidecar(&image).unwrap();
-        assert!(!temp.path().join("a.png.xmp").exists());
+        assert_eq!(existing_sidecar(&image), Some(temp.path().join("a.png.xmp")));
     }
 
     #[test]
