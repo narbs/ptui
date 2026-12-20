@@ -29,14 +29,15 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      # The app refuses to start without the chafa binary, and the integration tests start it.
-      - name: Install chafa (Linux)
+      # The app refuses to start without chafa and ImageMagick's identify
+      # (check_required_applications), and the integration tests start it.
+      - name: Install runtime tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y chafa
+        run: sudo apt-get update && sudo apt-get install -y chafa imagemagick
 
-      - name: Install chafa (macOS)
+      - name: Install runtime tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install chafa
+        run: brew install chafa imagemagick
 
       # Default features: no fast-jpeg, so no nasm needed. The release workflow
       # builds and tests the fast-jpeg configuration that ships.
