@@ -292,7 +292,10 @@ jobs:
           su builder -c "cd '$GITHUB_WORKSPACE/_aur-out' && makepkg --nodeps --noconfirm"
           ls -l "$GITHUB_WORKSPACE"/_aur-out/*.pkg.tar.zst
 
+      # GitHub withholds repository secrets from Dependabot-triggered runs, so a
+      # credential check could never pass on its PRs. The render above still runs.
       - name: Set up AUR SSH
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         shell: bash
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
@@ -334,7 +337,11 @@ jobs:
   homebrew:
     name: Homebrew
     needs: [version, publish]
-    if: needs.version.outputs.prerelease != 'true'
+    # Skipped on Dependabot PRs: their runs get no repository secrets, and a rehearsal
+    # here only checks the tap token.
+    if: >-
+      needs.version.outputs.prerelease != 'true' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     uses: ./.github/workflows/homebrew.yml
     with:
       version: ${{ needs.version.outputs.version }}
