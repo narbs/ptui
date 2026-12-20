@@ -1,31 +1,94 @@
 name: Release
 
-# Build and publish release binaries when a version tag is pushed.
+# The whole release runs here, triggered by pushing a vX.Y.Z tag (release.sh
+# does that after bumping Cargo.toml and committing):
 #
-# On `git push origin vX.Y.Z`, this builds ptui (with the fast-jpeg feature)
-# for Linux x86_64 and macOS (arm64 + x86_64), packs each as the tarball name
-# the installer and `ptui upgrade --script` expect, computes one combined
-# checksums.sha256, and uploads everything to the GitHub release for the tag.
+#   build      ptui (fast-jpeg) for Linux x86_64 + macOS arm64/x86_64, tests on Linux
+#   publish    GitHub release: notes from CHANGELOG.md, the 3 tarballs, one checksums.sha256
+#   aur        renders packaging/aur/PKGBUILD against the PUBLISHED Linux asset,
+#              verifies it, pushes to ssh://aur@aur.archlinux.org/ptui.git
+#   homebrew   update-ptui-homebrew.sh: tap PR -> waits for the tap's CI to build and
+#              test the formula -> merges
 #
-# Asset naming MUST match release-mac.sh / release.sh and src/upgrade.rs:
+# On a pull request that touches the release machinery, the same jobs run as a
+# rehearsal: everything is built and rendered, credentials are checked, and nothing
+# is published or pushed.
+#
+# Asset naming MUST match src/upgrade.rs (ptui upgrade --script) and the PKGBUILD:
 #   Linux:  ptui-<version>-x86_64.tar.gz
 #   macOS:  ptui-<version>-mac-<arch>.tar.gz   (arch = arm64 | x86_64)
 #
-# The local release.sh still owns the AUR push and the Homebrew tap PR; this
-# workflow replaces only the build + GitHub-release-asset half (the part that
-# needed nasm on Linux and a separate Mac run).
+# Secrets:
+#   AUR_SSH_PRIVATE_KEY  ed25519 key registered on the AUR account that maintains ptui
+#   HOMEBREW_TAP_TOKEN   fine-grained PAT for narbs/homebrew-tap: Contents RW,
+#                        Pull requests RW, Actions read
 
 on:
   push:
     tags:
       - "v*.*.*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "scripts/**"
+      - "update-ptui-homebrew.sh"
+      - "check-homebrew-ci.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # A real release is a tag push; anything else is a rehearsal.
+  IS_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version (tag on release, Cargo.toml on rehearsal)
+        id: v
+        shell: bash
+        run: |
+          CARGO_VERSION=$(sed -nE 's/^version = "([^"]+)"$/\1/p' Cargo.toml | head -1)
+          if [ "$IS_RELEASE" = "true" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$CARGO_VERSION" != "$VERSION" ]; then
+              echo "::error::Cargo.toml version $CARGO_VERSION != tag $GITHUB_REF_NAME"
+              exit 1
+            fi
+          else
+            VERSION="$CARGO_VERSION"
+          fi
+          case "$VERSION" in *-*) PRE=true ;; *) PRE=false ;; esac
+          {
+            echo "version=$VERSION"
+            echo "tag=v$VERSION"
+            echo "prerelease=$PRE"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION (release: $IS_RELEASE)"
+
+      - name: Release notes exist in CHANGELOG.md
+        if: env.IS_RELEASE == 'true'
+        run: scripts/changelog-notes.sh "${{ steps.v.outputs.version }}"
+
   build:
     name: Build ${{ matrix.name }}
+    needs: version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -73,34 +136,24 @@ jobs:
         if: matrix.kind == 'macos'
         run: brew install nasm
 
-      - name: Derive version from tag
-        id: ver
-        shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify Cargo.toml matches the tag
-        shell: bash
-        run: |
-          CARGO_VERSION=$(grep '^version = ' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-          if [ "$CARGO_VERSION" != "${{ steps.ver.outputs.version }}" ]; then
-            echo "::error::Cargo.toml version $CARGO_VERSION != tag ${{ steps.ver.outputs.version }}"
-            exit 1
-          fi
-
       - name: Build
         run: cargo build --release --locked --features fast-jpeg --target ${{ matrix.target }}
+
+      - name: Test
+        if: matrix.kind == 'linux'
+        run: cargo test --locked --features fast-jpeg --target ${{ matrix.target }}
 
       - name: Package
         id: pkg
         shell: bash
         run: |
-          VERSION="${{ steps.ver.outputs.version }}"
+          VERSION="${{ needs.version.outputs.version }}"
           TARBALL="ptui-${VERSION}-${{ matrix.asset }}.tar.gz"
           BIN="target/${{ matrix.target }}/release/ptui"
-          # Stage the payload. The Linux tarball is what the AUR ptui-bin package
-          # unpacks, so it must carry the same files the PKGBUILD installs
-          # (binary + LICENSE + docs + example config). The macOS tarballs are
-          # binary-only (consumed by ptui upgrade / direct download).
+          # The Linux tarball is what the AUR ptui-bin package unpacks, so it must
+          # carry every file packaging/aur/PKGBUILD installs (binary + LICENSE +
+          # docs + example config). The macOS tarballs are binary-only (consumed by
+          # ptui upgrade / direct download).
           STAGE="$(mktemp -d)"
           cp "$BIN" "$STAGE/ptui"
           if [ "${{ matrix.kind }}" = "linux" ]; then
@@ -111,56 +164,208 @@ jobs:
           fi
           tar -czf "$TARBALL" -C "$STAGE" .
           rm -rf "$STAGE"
-          shasum -a 256 "$TARBALL" > "$TARBALL.sha256"
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
 
-      - name: Upload build artifacts
+      - name: Smoke-test the packaged binary
+        shell: bash
+        run: |
+          tar -xzf "${{ steps.pkg.outputs.tarball }}" -C "$RUNNER_TEMP" ./ptui
+          "$RUNNER_TEMP/ptui" --version | tee /dev/stderr | grep -qF "${{ needs.version.outputs.version }}"
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: |
-            ${{ steps.pkg.outputs.tarball }}
-            ${{ steps.pkg.outputs.tarball }}.sha256
-          retention-days: 1
+          path: ${{ steps.pkg.outputs.tarball }}
+          retention-days: 3
 
   publish:
-    name: Publish release
-    needs: build
+    name: Publish GitHub release
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all build artifacts
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
 
       - name: Assemble assets + combined checksums
-        id: assets
         shell: bash
         run: |
           mkdir -p out
-          # Flatten per-arch artifact dirs into one folder.
           find dist -name 'ptui-*.tar.gz' -exec cp {} out/ \;
           cd out
+          COUNT=$(find . -maxdepth 1 -name 'ptui-*.tar.gz' | wc -l)
+          [ "$COUNT" -eq 3 ] || { echo "::error::expected 3 tarballs, found $COUNT"; ls -l; exit 1; }
           # One checksums.sha256 listing every asset, basenames only — the exact
-          # shape ptui upgrade's find_checksum() parses (sum + space + name).
+          # shape ptui upgrade's find_checksum() parses (sum + two spaces + name).
           sha256sum ptui-*.tar.gz | sort -k2 > checksums.sha256
-          echo "Combined checksums.sha256:"
           cat checksums.sha256
 
-      - name: Publish to the GitHub release
+      - name: Release notes
+        shell: bash
+        run: |
+          if ! scripts/changelog-notes.sh "${{ needs.version.outputs.version }}" > notes.md; then
+            [ "$IS_RELEASE" = "true" ] && exit 1
+            echo "PTUI ${{ needs.version.outputs.tag }} (rehearsal: no CHANGELOG entry yet)" > notes.md
+          fi
+          cat notes.md
+
+      - name: Create the release and upload assets
+        if: env.IS_RELEASE == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          # The tag's release is created by the local release.sh (which also does
-          # the AUR + Homebrew steps). If a human hasn't cut it yet, create it so a
-          # bare tag push still produces downloadable, verifiable assets.
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --title "PTUI $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-run of a partly published release: refresh the notes, replace assets.
+            gh release edit "$TAG" --title "PTUI $TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --title "PTUI $TAG" --notes-file notes.md \
+              --verify-tag ${{ needs.version.outputs.prerelease == 'true' && '--prerelease' || '' }}
           fi
-          # --clobber is safe here: this job writes the one authoritative
-          # checksums.sha256 covering every platform built in this run, so there
-          # is no cross-builder race (the bug that bit the manual v2.7.7 release).
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            out/ptui-*.tar.gz out/checksums.sha256
+          gh release upload "$TAG" --clobber out/ptui-*.tar.gz out/checksums.sha256
+
+      - name: Rehearsal summary
+        if: env.IS_RELEASE != 'true'
+        run: echo "Rehearsal — would publish ${{ needs.version.outputs.tag }} with:" && ls -l out
+
+  aur:
+    name: AUR (ptui-bin)
+    needs: [version, build, publish]
+    if: needs.version.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/checkout@v4
+
+      - name: Download the published Linux asset (release only)
+        id: asset
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ASSET="ptui-$VERSION-x86_64.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/_asset"
+          if [ "$IS_RELEASE" = "true" ]; then
+            # Hash exactly what the PKGBUILD's source= URL serves, not a local copy.
+            curl -fsSL --retry 5 -o "$GITHUB_WORKSPACE/_asset/$ASSET" \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/$ASSET"
+          fi
+          echo "file=$GITHUB_WORKSPACE/_asset/$ASSET" >> "$GITHUB_OUTPUT"
+
+      - name: Download build artifact (rehearsal)
+        if: env.IS_RELEASE != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: x86_64
+          path: _asset
+
+      - name: Render PKGBUILD + .SRCINFO
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          SHA=$(sha256sum "${{ steps.asset.outputs.file }}" | awk '{print $1}')
+          echo "Linux asset sha256: $SHA"
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          su builder -c "packaging/aur/render.sh '$VERSION' '$SHA' '$GITHUB_WORKSPACE/_aur-out'"
+          cat "$GITHUB_WORKSPACE/_aur-out/PKGBUILD"
+          cat "$GITHUB_WORKSPACE/_aur-out/.SRCINFO"
+
+      - name: Verify the package builds from the published asset
+        if: env.IS_RELEASE == 'true'
+        run: |
+          # Downloads source= and checks it against sha256sums, then packages it.
+          su builder -c "cd '$GITHUB_WORKSPACE/_aur-out' && makepkg --nodeps --noconfirm"
+          ls -l "$GITHUB_WORKSPACE"/_aur-out/*.pkg.tar.zst
+
+      - name: Set up AUR SSH
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          [ -n "$AUR_SSH_PRIVATE_KEY" ] || { echo "::error::AUR_SSH_PRIVATE_KEY secret is not set"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          # Pinned host key (fingerprints checked against aur.archlinux.org).
+          cp packaging/aur/known_hosts ~/.ssh/known_hosts
+          cat >> ~/.ssh/config <<'EOF'
+          Host aur.archlinux.org
+            User aur
+            IdentityFile ~/.ssh/aur
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+          # Authenticates without changing anything (lists the commands we may run).
+          ssh aur@aur.archlinux.org help >/dev/null
+          echo "AUR SSH authentication OK"
+
+      - name: Push to the AUR
+        if: env.IS_RELEASE == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git clone ssh://aur@aur.archlinux.org/ptui.git "$GITHUB_WORKSPACE/_aur-repo"
+          cd "$GITHUB_WORKSPACE/_aur-repo"
+          cp "$GITHUB_WORKSPACE/_aur-out/PKGBUILD" "$GITHUB_WORKSPACE/_aur-out/.SRCINFO" .
+          git config user.name "Christian Clare"
+          git config user.email "christian@tambitsoftware.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR already at $VERSION; nothing to push"
+          else
+            git commit -m "Update to v$VERSION"
+            git push origin HEAD:master
+          fi
+
+  homebrew:
+    name: Homebrew tap (narbs-ptui)
+    needs: [version, publish]
+    if: needs.version.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tap token
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::HOMEBREW_TAP_TOKEN secret is not set"; exit 1; }
+          [ "$(gh api repos/narbs/homebrew-tap --jq .permissions.push)" = "true" ] \
+            || { echo "::error::HOMEBREW_TAP_TOKEN cannot push to narbs/homebrew-tap"; exit 1; }
+          gh api repos/narbs/homebrew-tap/actions/runs -q '.total_count' >/dev/null \
+            || { echo "::error::HOMEBREW_TAP_TOKEN cannot read the tap's Actions runs"; exit 1; }
+          echo "Tap token OK"
+
+      - name: Set up Homebrew
+        if: env.IS_RELEASE == 'true'
+        uses: Homebrew/actions/setup-homebrew@main
+
+      - name: Tap PR, wait for the tap's CI, merge
+        if: env.IS_RELEASE == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          brew tap narbs/tap
+          TAP_DIR="$(brew --repository narbs/homebrew-tap)"
+          git -C "$TAP_DIR" remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/narbs/homebrew-tap.git"
+          git -C "$TAP_DIR" config user.name "Christian Clare"
+          git -C "$TAP_DIR" config user.email "christian@tambitsoftware.com"
+          PTUI_TAP_DIR="$TAP_DIR" ./update-ptui-homebrew.sh "$VERSION"
