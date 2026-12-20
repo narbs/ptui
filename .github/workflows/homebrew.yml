@@ -48,7 +48,7 @@ jobs:
       # workflow_dispatch has no "publish" input: a manual run always publishes.
       PUBLISH: ${{ github.event_name == 'workflow_dispatch' || inputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check the tap token
         shell: bash
