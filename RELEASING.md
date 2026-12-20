@@ -87,8 +87,10 @@ Repository secrets (Settings -> Secrets and variables -> Actions):
 - macOS signing and notarization (same names as funcspec-cli):
   - `APPLE_CERTIFICATE_BASE64` - the **Developer ID Application: Tambit Software LLC**
     certificate with its private key, exported from Keychain Access as `.p12`, base64.
-    Not an Apple Distribution certificate (App Store only). **Expires 2027-02-01**:
-    renew it and update this and the next secret before then, or releases fail to sign.
+    Not an Apple Distribution certificate (App Store only). **Expires 2028-01-19**
+    (Apple now issues these for about 13 months): renew it and update this and the next
+    secret before then, or releases fail to sign. Do not revoke the old certificate -
+    let it expire - or software already signed with it may stop launching.
   - `APPLE_CERTIFICATE_PASSWORD` - the `.p12` export password.
   - `APPLE_ID` - the Apple ID's **primary** email (christian@tambitsoftware.com), not a
     sign-in alias: notarytool rejects an alias with "The account does not exist".
