@@ -1,0 +1,107 @@
+name: Check macOS signing secrets
+
+# Manual check that the Apple signing/notarization secrets work, without
+# releasing anything:  gh workflow run check-signing.yml -R narbs/ptui
+#
+# Imports the certificate into a throwaway keychain, checks it is a valid
+# Developer ID Application identity for APPLE_TEAM_ID, signs a scratch binary
+# (hardened runtime + timestamp, as a release would), and checks the notary
+# credentials with a read-only `notarytool history` call. Prints names, dates
+# and pass/fail only — never secret values.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check signing secrets
+    runs-on: macos-latest
+    env:
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: All five secrets are set
+        shell: bash
+        run: |
+          missing=0
+          for v in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_ID_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!v}" ]; then echo "ok      $v"; else echo "MISSING $v"; missing=1; fi
+          done
+          echo "APPLE_CERTIFICATE_BASE64 is ${#APPLE_CERTIFICATE_BASE64} characters"
+          echo "APPLE_TEAM_ID is ${#APPLE_TEAM_ID} characters (expected 10)"
+          exit $missing
+
+      - name: Certificate decodes and imports
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Tolerate line-wrapped base64 (e.g. from `base64` without -w0).
+          if ! printf '%s' "$APPLE_CERTIFICATE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/cert.p12" 2>/dev/null; then
+            echo "::error::APPLE_CERTIFICATE_BASE64 is not valid base64"; exit 1
+          fi
+          echo "decoded .p12: $(wc -c < "$RUNNER_TEMP/cert.p12" | tr -d ' ') bytes"
+          KC="$RUNNER_TEMP/check.keychain-db"
+          KCPW=$(openssl rand -hex 16)
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 900 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          if ! security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" \
+                -A -t cert -f pkcs12 -k "$KC" >/dev/null; then
+            echo "::error::import failed: wrong APPLE_CERTIFICATE_PASSWORD, or not a .p12"; exit 1
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" login.keychain-db
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "KC=$KC" >> "$GITHUB_ENV"
+          echo "imported OK"
+
+      - name: It is a valid Developer ID Application identity for the team
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Code-signing identities in the .p12:"
+          security find-identity -v -p codesigning "$KC" | sed 's/^ *[0-9]*) [0-9A-F]\{40\} / - /'
+          IDENTITY=$(security find-identity -v -p codesigning "$KC" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::no valid 'Developer ID Application' identity (an Apple Distribution or Development certificate cannot sign outside the App Store, and a .p12 without its private key has no identity)"
+            exit 1
+          fi
+          case "$IDENTITY" in
+            *"($APPLE_TEAM_ID)") echo "identity matches APPLE_TEAM_ID" ;;
+            *) echo "::error::identity '$IDENTITY' does not end in (APPLE_TEAM_ID)"; exit 1 ;;
+          esac
+          security find-certificate -c "$IDENTITY" -p "$KC" \
+            | openssl x509 -noout -subject -issuer -startdate -enddate
+          echo "IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Signs a scratch binary (hardened runtime + timestamp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'int main(void){return 0;}\n' | cc -x c - -o "$RUNNER_TEMP/scratch"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$RUNNER_TEMP/scratch"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/scratch"
+          codesign -dvv "$RUNNER_TEMP/scratch" 2>&1 | grep -E '^(Authority|TeamIdentifier|Timestamp|Runtime)' || true
+
+      - name: Notary credentials are accepted (read-only)
+        shell: bash
+        run: |
+          if xcrun notarytool history --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" \
+               --team-id "$APPLE_TEAM_ID" --output-format json > "$RUNNER_TEMP/hist.json" 2> "$RUNNER_TEMP/err.txt"; then
+            echo "notarytool accepted the credentials ($(grep -o '"id"' "$RUNNER_TEMP/hist.json" | wc -l | tr -d ' ') past submissions on this team)"
+          else
+            echo "::error::notarytool rejected APPLE_ID / APPLE_ID_PASSWORD / APPLE_TEAM_ID (APPLE_ID_PASSWORD must be an app-specific password)"
+            sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<apple-id>/g' "$RUNNER_TEMP/err.txt"
+            exit 1
+          fi
+
+      - name: Clean up keychain
+        if: always()
+        run: '[ -n "${KC:-}" ] && security delete-keychain "$KC" || true'
