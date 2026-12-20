@@ -248,8 +248,6 @@ jobs:
             xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
             echo "::error::notarization $STATUS"; exit 1
           fi
-          # Gatekeeper's verdict for the binary as shipped (informational).
-          spctl --assess --type execute -vv "target/${{ matrix.target }}/release/ptui" 2>&1 || true
 
       - name: Smoke-test the packaged binary
         shell: bash
