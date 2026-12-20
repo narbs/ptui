@@ -7,7 +7,7 @@ set -euo pipefail
 # formula on Linux and macOS (check-homebrew-ci.sh), then squash-merge it. A push straight to
 # main would not do: the tap's CI only builds formulae a pull request changes. If CI fails,
 # the PR is left open, unmerged, and the script exits 1; re-running it picks up that PR.
-# The tag must already be on GitHub, since its source tarball is hashed.
+# The release must already be published, since its checksums.sha256 is read.
 #
 # Usage: ./update-ptui-homebrew.sh [--no-push|--no-merge] [version]
 #   version     defaults to the version in Cargo.toml; a leading 'v' is ignored
@@ -113,41 +113,49 @@ if [ "$PUSH" = true ]; then
   fi
 fi
 
-DOWNLOAD_URL="https://github.com/narbs/ptui/archive/refs/tags/v${VERSION}.tar.gz"
+# The formula installs the prebuilt release binaries: render it from the template in this
+# repo with the hashes from the release's checksums.sha256.
+TEMPLATE="$SCRIPT_DIR/packaging/homebrew/narbs-ptui.rb"
+RELEASE_URL="https://github.com/narbs/ptui/releases/download/v${VERSION}"
 
-if grep -qF "url \"${DOWNLOAD_URL}\"" "$FORMULA_FILE"; then
+if grep -qE "^  version \"${VERSION//./\\.}\"$" "$FORMULA_FILE"; then
   echo "The formula is already at v${VERSION}; nothing to do."
   exit 0
 fi
 
-TEMP_FILE=$(mktemp)
-trap 'rm -f "$TEMP_FILE"' EXIT
-
-echo "Downloading ${DOWNLOAD_URL}..."
-if ! curl -fsSL -o "$TEMP_FILE" "$DOWNLOAD_URL"; then
-  echo "Error: failed to download the release tarball. Is tag v${VERSION} pushed?" >&2
+CHECKSUMS=$(mktemp)
+trap 'rm -f "$CHECKSUMS"' EXIT
+echo "Downloading ${RELEASE_URL}/checksums.sha256..."
+if ! curl -fsSL -o "$CHECKSUMS" "${RELEASE_URL}/checksums.sha256"; then
+  echo "Error: no checksums.sha256 on the v${VERSION} release. Has the release workflow published it?" >&2
   exit 1
 fi
 
-if command -v sha256sum &>/dev/null; then
-  SHA256=$(sha256sum "$TEMP_FILE" | awk '{print $1}')
-elif command -v shasum &>/dev/null; then
-  SHA256=$(shasum -a 256 "$TEMP_FILE" | awk '{print $1}')
-else
-  echo "Error: neither sha256sum nor shasum found" >&2
-  exit 1
-fi
-echo "SHA256: ${SHA256}"
+sha_for() {
+  local sha
+  sha=$(awk -v f="ptui-${VERSION}-$1.tar.gz" '$2 == f || $2 == "*" f {print $1}' "$CHECKSUMS")
+  if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Error: no SHA256 for ptui-${VERSION}-$1.tar.gz in checksums.sha256" >&2
+    exit 1
+  fi
+  echo "$sha"
+}
+MAC_ARM64=$(sha_for mac-arm64)
+MAC_X86_64=$(sha_for mac-x86_64)
+LINUX_AARCH64=$(sha_for aarch64)
+LINUX_X86_64=$(sha_for x86_64)
 
-# -i.tmp works with both GNU and BSD sed
-sed -i.tmp \
-  -e "s|url \"https://github.com/narbs/ptui/archive/refs/tags/v.*\.tar\.gz\"|url \"${DOWNLOAD_URL}\"|" \
-  -e "s|sha256 \".*\"|sha256 \"${SHA256}\"|" \
-  "$FORMULA_FILE"
-rm -f "${FORMULA_FILE}.tmp"
+# Drop the template's leading comment block; fill in the placeholders.
+sed -e '/^#/d' \
+    -e "s|@VERSION@|${VERSION}|g" \
+    -e "s|@SHA256_MAC_ARM64@|${MAC_ARM64}|" \
+    -e "s|@SHA256_MAC_X86_64@|${MAC_X86_64}|" \
+    -e "s|@SHA256_LINUX_AARCH64@|${LINUX_AARCH64}|" \
+    -e "s|@SHA256_LINUX_X86_64@|${LINUX_X86_64}|" \
+    "$TEMPLATE" > "$FORMULA_FILE"
 
-if ! grep -qF "url \"${DOWNLOAD_URL}\"" "$FORMULA_FILE" || ! grep -qF "sha256 \"${SHA256}\"" "$FORMULA_FILE"; then
-  echo "Error: the formula was not updated as expected; leaving it for inspection:" >&2
+if grep -q '@[A-Z0-9_]*@' "$FORMULA_FILE" || ! grep -qF "version \"${VERSION}\"" "$FORMULA_FILE"; then
+  echo "Error: the formula was not rendered as expected; leaving it for inspection:" >&2
   git diff >&2
   exit 1
 fi

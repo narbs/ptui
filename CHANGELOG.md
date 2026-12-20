@@ -4,6 +4,25 @@ PTUI - Picture TUI - CHANGELOG
 Dec 20, 2026
 ------------
 
+PTUI 2.9.0 released. Fixes `ptui upgrade` on Apple Silicon Macs, which looked for a
+download that does not exist (mac-aarch64 instead of mac-arm64) and so never found an
+update. Releases now also publish the old name, so 2.8.0 and earlier can still upgrade.
+
+The macOS builds are now signed with Tambit Software's Developer ID and notarized by
+Apple, so a downloaded copy opens without a Gatekeeper warning.
+
+New builds for Linux on ARM (aarch64), which `ptui upgrade` and Homebrew use. The Linux
+builds also run on older systems now: glibc 2.35 or later, such as Debian 12 and Ubuntu
+22.04.
+
+Homebrew installs the prebuilt binaries instead of compiling ptui, which takes seconds
+instead of minutes and no longer needs Rust, CMake or NASM.
+
+Updated dependencies, including serde_json 1.0.157 (security fix).
+
+Dec 20, 2026
+------------
+
 PTUI 2.8.0 released. Deleting a file now moves it to the trash (the desktop trash on
 Linux, the Trash on macOS) instead of erasing it, so a mistaken delete can be undone
 from your file manager or with `trash-restore`. An image's XMP sidecar goes to the

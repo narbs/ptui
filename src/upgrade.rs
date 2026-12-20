@@ -406,14 +406,24 @@ fn run_tool(program: &str, args: &[&str], loc: &Localization) -> Result<(), Stri
 // -- Script (direct download) -------------------------------------------------
 
 /// Release asset name, matching .github/workflows/release.yml.
-/// Linux:  ptui-<version>-x86_64.tar.gz
-/// macOS:  ptui-<version>-mac-<arch>.tar.gz
 pub fn asset_name(version: &str) -> String {
-    if cfg!(target_os = "macos") {
-        let arch = std::env::consts::ARCH; // "x86_64" or "aarch64"
-        format!("ptui-{version}-mac-{arch}.tar.gz")
-    } else {
-        format!("ptui-{version}-x86_64.tar.gz")
+    asset_name_for(version, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Asset name for a given OS and Rust architecture name:
+///   macOS:  ptui-<version>-mac-arm64.tar.gz | ptui-<version>-mac-x86_64.tar.gz
+///   Linux:  ptui-<version>-x86_64.tar.gz    | ptui-<version>-aarch64.tar.gz
+///
+/// macOS assets use `uname -m` names, so Rust's "aarch64" is "arm64" there. (Up to 2.8.0
+/// this used "aarch64" on macOS too, which matched no published asset; releases also
+/// publish a mac-aarch64 copy so those versions can still upgrade.)
+pub fn asset_name_for(version: &str, os: &str, arch: &str) -> String {
+    match os {
+        "macos" => {
+            let arch = if arch == "aarch64" { "arm64" } else { arch };
+            format!("ptui-{version}-mac-{arch}.tar.gz")
+        }
+        _ => format!("ptui-{version}-{arch}.tar.gz"),
     }
 }
 
@@ -699,8 +709,31 @@ mod tests {
             assert!(name.starts_with("ptui-2.7.6-mac-"));
             assert!(name.ends_with(".tar.gz"));
         } else {
-            assert_eq!(name, "ptui-2.7.6-x86_64.tar.gz");
+            assert!(name.starts_with("ptui-2.7.6-"));
         }
+    }
+
+    /// Exactly the names release.yml publishes. Apple Silicon is "arm64", not Rust's
+    /// "aarch64": that mismatch broke `ptui upgrade` on Apple Silicon up to 2.8.0.
+    #[test]
+    fn asset_names_match_the_published_assets() {
+        let v = "2.9.0";
+        assert_eq!(
+            asset_name_for(v, "macos", "aarch64"),
+            "ptui-2.9.0-mac-arm64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for(v, "macos", "x86_64"),
+            "ptui-2.9.0-mac-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for(v, "linux", "x86_64"),
+            "ptui-2.9.0-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for(v, "linux", "aarch64"),
+            "ptui-2.9.0-aarch64.tar.gz"
+        );
     }
 
     #[test]
