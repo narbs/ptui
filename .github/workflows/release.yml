@@ -297,20 +297,18 @@ jobs:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: |
           [ -n "$AUR_SSH_PRIVATE_KEY" ] || { echo "::error::AUR_SSH_PRIVATE_KEY secret is not set"; exit 1; }
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
+          # Explicit paths: in a container job $HOME is /github/home, but ssh reads the
+          # passwd home (/root), so ~/.ssh files written from the shell would be ignored.
+          SSH_DIR="$RUNNER_TEMP/aur-ssh"
+          install -d -m 700 "$SSH_DIR"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$SSH_DIR/key"
+          chmod 600 "$SSH_DIR/key"
           # Pinned host key (fingerprints checked against aur.archlinux.org).
-          cp packaging/aur/known_hosts ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<'EOF'
-          Host aur.archlinux.org
-            User aur
-            IdentityFile ~/.ssh/aur
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-          EOF
+          cp packaging/aur/known_hosts "$SSH_DIR/known_hosts"
+          AUR_SSH="ssh -i $SSH_DIR/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$SSH_DIR/known_hosts -o StrictHostKeyChecking=yes"
+          echo "GIT_SSH_COMMAND=$AUR_SSH" >> "$GITHUB_ENV"
           # Authenticates without changing anything (lists the commands we may run).
-          ssh aur@aur.archlinux.org help >/dev/null
+          $AUR_SSH aur@aur.archlinux.org help >/dev/null
           echo "AUR SSH authentication OK"
 
       - name: Push to the AUR
