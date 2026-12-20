@@ -130,7 +130,8 @@ jobs:
         if: matrix.kind == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm
+          # chafa: the integration tests start the app, which needs the chafa binary.
+          sudo apt-get install -y nasm chafa
 
       - name: Install build dependencies (macOS)
         if: matrix.kind == 'macos'

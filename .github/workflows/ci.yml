@@ -29,6 +29,15 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # The app refuses to start without the chafa binary, and the integration tests start it.
+      - name: Install chafa (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y chafa
+
+      - name: Install chafa (macOS)
+        if: runner.os == 'macOS'
+        run: brew install chafa
+
       # Default features: no fast-jpeg, so no nasm needed. The release workflow
       # builds and tests the fast-jpeg configuration that ships.
       - name: Clippy
