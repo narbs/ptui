@@ -98,8 +98,16 @@ impl PreviewManager {
             graphics_support
         );
 
-        // Cache font size for later use
-        let font_size = picker.as_ref().map(|p| p.font_size()).unwrap_or((14, 28)); // Default fallback
+        // Cache font size for later use.
+        // ratatui-image 12 returns a `FontSize { width, height }` struct; we keep
+        // the internal representation as a `(u16, u16)` tuple.
+        let font_size = picker
+            .as_ref()
+            .map(|p| {
+                let fs = p.font_size();
+                (fs.width, fs.height)
+            })
+            .unwrap_or((14, 28)); // Default fallback
 
         #[cfg(all(not(test), feature = "debug-output"))]
         eprintln!(
@@ -163,7 +171,10 @@ impl PreviewManager {
                     #[cfg(all(not(test), feature = "debug-output"))]
                     eprintln!("[GRAPHICS] Picker created successfully");
                     #[cfg(all(not(test), feature = "debug-output"))]
-                    eprintln!("[GRAPHICS] Font size: {}x{}", font_size.0, font_size.1);
+                    eprintln!(
+                        "[GRAPHICS] Font size: {}x{}",
+                        font_size.width, font_size.height
+                    );
                     #[cfg(all(not(test), feature = "debug-output"))]
                     eprintln!("[GRAPHICS] Detected protocol: {:?}", picker.protocol_type());
 
@@ -613,8 +624,8 @@ impl PreviewManager {
                             // Pre-resize image to fill the available pixel space
                             if let Some(ref picker) = self.picker {
                                 let font_size = picker.font_size();
-                                let font_width = font_size.0 as u32;
-                                let font_height = font_size.1 as u32;
+                                let font_width = font_size.width as u32;
+                                let font_height = font_size.height as u32;
 
                                 // Use converter_width/height (the preview area dimensions in cells)
                                 let target_width_px = converter_width as u32 * font_width;
