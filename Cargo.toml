@@ -49,5 +49,5 @@ debug-output = []
 tempfile = "3.12"
 proptest = "1.5"
 mockall = "0.15"
-rstest = "0.26.1"
+rstest = "0.29.1"
 insta = "1.41"
