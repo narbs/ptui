@@ -384,8 +384,8 @@ fn xmp_prefixes(xml: &str) -> HashSet<String> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 for attr in e.attributes().flatten() {
-                    let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-                    let value = String::from_utf8_lossy(&attr.value).into_owned();
+                    let key = attr.key.as_ref().to_string();
+                    let value = attr.value.to_string();
                     if value == XMP_NS
                         && let Some(prefix) = key.strip_prefix("xmlns:")
                     {
@@ -426,12 +426,12 @@ pub fn parse_rating(xml: &str) -> Option<u8> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
 
                 for attr in e.attributes().flatten() {
-                    let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+                    let key = attr.key.as_ref().to_string();
                     if is_xmp_property(&key, "Rating", &prefixes) {
-                        let value = String::from_utf8_lossy(&attr.value).into_owned();
+                        let value = attr.value.to_string();
                         return clamp_rating(value.trim());
                     }
                 }
@@ -441,7 +441,7 @@ pub fn parse_rating(xml: &str) -> Option<u8> {
                 }
             }
             Ok(Event::Text(t)) if in_rating_element => {
-                let value = t.decode().ok()?.into_owned();
+                let value = t.as_ref().to_string();
                 return clamp_rating(value.trim());
             }
             Ok(Event::End(_)) => in_rating_element = false,
@@ -480,8 +480,8 @@ fn rebuild_element(
 
     for attr in source.attributes() {
         let attr = attr?;
-        let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-        let value = String::from_utf8_lossy(&attr.value).into_owned();
+        let key = attr.key.as_ref().to_string();
+        let value = attr.value.to_string();
 
         if key == "xmlns:xmp" || (key.starts_with("xmlns:") && value == XMP_NS) {
             binds_xmp_here = true;
@@ -542,7 +542,7 @@ fn merge_rating(xml: &str, rating: u8) -> Result<Option<String>, Box<dyn Error>>
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
 
                 if is_xmp_property(&name, "Rating", &prefixes) {
                     // Element form: emit the new value and skip the old text and end tag.
@@ -568,7 +568,7 @@ fn merge_rating(xml: &str, rating: u8) -> Result<Option<String>, Box<dyn Error>>
                 writer.write_event(Event::Start(elem))?;
             }
             Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
 
                 if is_xmp_property(&name, "Rating", &prefixes) {
                     wrote_rating = true;
@@ -593,7 +593,7 @@ fn merge_rating(xml: &str, rating: u8) -> Result<Option<String>, Box<dyn Error>>
                 writer.write_event(Event::Empty(elem))?;
             }
             Ok(Event::End(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
                 if in_rating_element && is_xmp_property(&name, "Rating", &prefixes) {
                     in_rating_element = false;
                     buf.clear();
@@ -608,7 +608,7 @@ fn merge_rating(xml: &str, rating: u8) -> Result<Option<String>, Box<dyn Error>>
                 }
                 // Written back escaped exactly as it arrived; decoding and re-escaping
                 // would turn an existing `&amp;` into `&amp;amp;`.
-                let text = String::from_utf8_lossy(t.as_ref()).into_owned();
+                let text = t.as_ref().to_string();
                 writer.write_event(Event::Text(BytesText::from_escaped(text)))?;
             }
             Ok(Event::Eof) => break,
@@ -633,12 +633,12 @@ fn has_any_rating(xml: &str, prefixes: &HashSet<String>) -> bool {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
                 if is_xmp_property(&name, "Rating", prefixes) {
                     return true;
                 }
                 for attr in e.attributes().flatten() {
-                    let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+                    let key = attr.key.as_ref().to_string();
                     if is_xmp_property(&key, "Rating", prefixes) {
                         return true;
                     }
@@ -663,7 +663,7 @@ fn holds_foreign_data(xml: &str, prefixes: &HashSet<String>) -> bool {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
 
                 // Structural elements of an empty sidecar carry no data of their own.
                 let structural = name == "x:xmpmeta"
@@ -676,7 +676,7 @@ fn holds_foreign_data(xml: &str, prefixes: &HashSet<String>) -> bool {
                 }
 
                 for attr in e.attributes().flatten() {
-                    let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+                    let key = attr.key.as_ref().to_string();
                     if key.starts_with("xmlns")
                         || key == "x:xmptk"
                         || key == "rdf:about"
