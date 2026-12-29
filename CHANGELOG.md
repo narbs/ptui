@@ -1,6 +1,13 @@
 PTUI - Picture TUI - CHANGELOG
 ==============================
 
+Dec 29, 2026
+------------
+
+PTUI 2.9.1 released. Internal fix only: updated the quick-xml dependency to 0.43,
+which changed its API, and adjusted the XMP rating/sidecar parser to match. No
+behaviour change -- ratings in sidecar files are read and written exactly as before.
+
 Dec 20, 2026
 ------------
 
